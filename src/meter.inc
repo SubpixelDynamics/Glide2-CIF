@@ -3,7 +3,7 @@
 #define METER_LIMIT 32768UL
 typedef struct {
     DWORD frame,phase,ms,period,submit,verts,batches;
-    DWORD visible,used,ci8,uploads,evictions,reduced,drops,errors,restores,other,ok;
+    DWORD visible,used,ci8,uploads,evictions,reduced,drops,errors,restores,other,ok,vq,vqBytes,fallbacks;
 } MeterRow;
 static struct {
     MeterRow *rows;
@@ -55,6 +55,7 @@ static int measuredSwap(void)
     r->uploads=s->mapUploads;r->evictions=s->evictions;r->reduced=s->reduced;
     r->drops=g.dropped;r->errors=s->errors;r->restores=s->restores;
     r->other=g.unsupported;r->ok=ok;
+    r->vq=s->vqUsed;r->vqBytes=s->vqBytes;r->fallbacks=s->vqFallbacks;
     meter.last=after;meter.prior=now;meter.count++;meter.phase=0;
     return ok;
 }
@@ -76,13 +77,13 @@ static int writeMeter(void)
     if(file==INVALID_HANDLE_VALUE)return 0;
     len=wsprintfA(buffer,"# ATI3DCIF=%s ASIC=%04X RAM=%lu GlideSkyFog=%u frames=%lu capped=%lu\r\n",
                   meter.driver,meter.asic,meter.ram,g.glideSkyFog,meter.count,meter.truncated);
-    len+=wsprintfA(buffer+len,"frame,phase,elapsed_ms,period_us,submit_us,vertices,batches,visible,used,ci8,uploads,evictions,reduced,drops,errors,restores,other,ok\r\n");
+    len+=wsprintfA(buffer+len,"frame,phase,elapsed_ms,period_us,submit_us,vertices,batches,visible,used,ci8,uploads,evictions,reduced,drops,errors,restores,other,ok,vq_used,vq_bytes,vq_fallbacks\r\n");
     for(i=0;i<meter.count;i++){
         const MeterRow *r=meter.rows+i;
-        len+=wsprintfA(buffer+len,"%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\r\n",
+        len+=wsprintfA(buffer+len,"%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\r\n",
                       r->frame,r->phase,r->ms,r->period,r->submit,r->verts,r->batches,
                       r->visible,r->used,r->ci8,r->uploads,r->evictions,r->reduced,r->drops,
-                      r->errors,r->restores,r->other,r->ok);
+                      r->errors,r->restores,r->other,r->ok,r->vq,r->vqBytes,r->fallbacks);
         if(len>sizeof(buffer)-256 || i+1==meter.count){
             if(!WriteFile(file,buffer,len,&n,NULL) || n!=len){ok=0;break;}
             len=0;

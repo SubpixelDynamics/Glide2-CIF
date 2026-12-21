@@ -22,6 +22,17 @@ Copy NFS2CIF.INI into the same folder. Edit it before starting the game.
 GlideSkyFog=0 keeps the darker sky. Set it to 1 for a brighter sky
 closer to the 3dfx version.
 
+UseVQ=0 disables texture compression. VQ reduces texture memory use
+and can slow rendering in 86Box.
+
+To enable VQ, open Command Prompt in the extracted release folder on
+Windows 10 or 11. Run the following command with your game CD drive.
+
+    NFS2VQ.exe D:\
+
+This creates or replaces NFS2.VQP in the current folder. Copy that
+file beside GLIDE2X.DLL on Windows 98 and set UseVQ=1 in NFS2CIF.INI.
+
 Profile=0 disables frame timing. Set it to 1 to save up to 32,768
 frames when you quit normally. The game folder receives the next
 available file from NCF000.CSV through NCF999.CSV.

@@ -1,13 +1,18 @@
-"""Package only a native, release-mode Glide2-CIF DLL and local usage files."""
+"""Package the native DLL, settings, instructions and optional Windows converter."""
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
+import argparse
 import hashlib
 import re
 import struct
 import subprocess
 import sys
 
-binary = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("build/native/GLIDE2X.DLL")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path, nargs="?", default=Path("build/native/GLIDE2X.DLL"))
+parser.add_argument("--with-converter", action="store_true")
+args = parser.parse_args()
+binary = args.binary
 data = binary.read_bytes()
 if len(data) < 64 or data[:2] != b"MZ":
     sys.exit("expected a Windows DLL")
@@ -30,7 +35,13 @@ for symbol in [b"ATI3DCIF_Init", b"DirectDrawCreate", b"NFS2CIF.INI", b"GlideSky
 for forbidden in [b"GLDREAL.DLL", b"mockdrivers.dll", b"CIFLOG.TXT", b"GRID.RAW", b"NFS_CIF_STOP"]:
     if forbidden in data:
         sys.exit("unexpected test or proxy code")
-files = {"GLIDE2X.DLL":data}
+files = {"GLIDE2X.DLL": data}
+converter = Path("build/NFS2VQ.exe")
+if args.with_converter:
+    exe = converter.read_bytes()
+    if exe[:2] != b"MZ" or b"NFS2VQ.exe" not in exe:
+        sys.exit("expected the standalone NFS2VQ converter")
+    files["NFS2VQ.exe"] = exe
 for name in ["README.TXT","NFS2CIF.INI"]:
     text = Path("release",name).read_text(encoding="ascii").strip()
     files[name] = (text+"\n").replace("\n","\r\n").encode("ascii")

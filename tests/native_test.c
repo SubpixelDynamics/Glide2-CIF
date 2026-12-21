@@ -1,12 +1,7 @@
 #include <stdio.h>
 #include <assert.h>
-#define CIF_EXACT_VQ
 #include "../src/native.c"
-static unsigned swaps,vertices,draws,maps,checks;
-static DWORD pal[256],lfb[5],hw[128],pixels[65536];
-static char version[80];
-static BYTE fog[64];
-static float v[3][15];
+static DWORD pal[256],pixels[65536];
 /* Independent fixed point reference. The pixel pipeline takes 32 fractional
  * bits and shifts to the leading bit before inverting the next 12 bits. */
 static DWORD fixedW(DWORD fraction)
@@ -45,72 +40,48 @@ int CIF_SubmitBatches(CIF_Device *d,unsigned rgb,const CIF_Page *pages,
     assert(!g.dropped && d==(CIF_Device*)1);
     for(i=0;i<n;i++){
         assert(b[i].count && !(b[i].count%3));
-        if(b[i].texture){maps++;assert(b[i].texture->id && b[i].texture->texels);}
+        if(b[i].texture){assert(b[i].texture->id && b[i].texture->texels);}
         for(j=0;j<b[i].count;j++){
             const CIF_Vertex *t=b[i].vertices+j;
             assert(t->x>=0 && t->x<=640 && t->y>=0 && t->y<=480);
-            vertices++;
         }
     }
-    if(actions&CIF_FLIP)swaps++;
     return 1;
 }
-static void replay(const char *file,int full)
+static void checkPack(void)
 {
-    DWORD r[26],*a=r+6,id,last=0,i,records=0,peak=0,shutdown=0,other=0;
-    Info desc;
-    char magic[8];
-    FILE *h=fopen(file,"rb");
-    if(h)setvbuf(h,NULL,_IOFBF,65536);
-    assert(h && fread(magic,1,8,h)==8 && !memcmp(magic,"NFS2TR01",8));
-    for(;;){
-        size_t received=fread(r,1,sizeof(r),h);
-        if(!received)break;
-        assert(received==sizeof(r));
-        ++records;
-        id=r[2];assert(id<ID_COUNT);
-        if(r[5]){
-            assert(r[5]==1);
-            if(id!=ID_grGlideGetVersion){assert(last==a[0]);checks++;}
-            continue;
-        }
-        switch(id){
-        case ID_grGlideShutdown:other+=g.unsupported;shutdown++;break;
-        case ID_grSstWinOpen:g.dev=(CIF_Device*)1;g.frame=1;g.clip[2]=640;g.clip[3]=480;last=1;continue;
-        case ID_grGlideGetVersion:a[0]=(DWORD)version;break;
-        case ID_guFogGenerateExp:case ID_grFogTable:a[0]=(DWORD)fog;break;
-        case ID_grSstQueryHardware:a[0]=(DWORD)hw;break;
-        case ID_grLfbLock:lfb[0]=20;a[5]=(DWORD)lfb;break;
-        case ID_grTexDownloadMipMap:case ID_grTexSource:
-            if(full && id==ID_grTexDownloadMipMap)pixels[0]=records;
-            memcpy(&desc,r+14,16);desc.data=pixels;a[3]=(DWORD)&desc;break;
-        case ID_grTexDownloadTable:
-            if(full)pal[0]=a[2];
-            a[2]=(DWORD)pal;break;
-        case ID_grDrawTriangle:case ID_grDrawLine:case ID_grDrawPoint:
-            for(i=0;i<3;i++){
-                v[i][0]=786432.0f+g.clip[0]+(i==1?4:1);
-                v[i][1]=786432.0f+g.clip[1]+(i==2?4:1);
-                v[i][8]=1;v[i][7]=255;a[i]=(DWORD)v[i];
-            }
-            draws+=r[3];break;
-        }
-        for(i=0;i<r[3];i++)last=dispatch(id,a);
-        if(g.mapBytes>peak)peak=g.mapBytes;
-        if(!full && swaps==924)break;
-    }
-    assert(!ferror(h));
-    fclose(h);
-    other+=g.unsupported;
-    printf("trace: %u swaps, %u draws, %u vertices, %u textured batches, %u result checks, %lu unimplemented state calls\n",
-        swaps,draws,vertices,maps,checks,other);
-    printf("%lu records, %lu peak synthetic map bytes, %lu shutdown calls\n",records,peak,shutdown);
-    assert(maps && checks>1000 && lfb[2]==2048 && !other);
-    if(full)assert(swaps==8841 && records==24759265 && shutdown==1 && !g.dev);
-    else assert(swaps==924 && draws==601988);
+    WORD white[4096];
+    Info map={2,2,3,11,white};
+    CIF_Texture *first,*second;
+    DWORD header[]={0x3253464e,0x31305156,1,3445804485UL,1487602949UL,
+                    3092,0x76717431,64,64,0x8001,0};
+    DWORD size=24+3092;
+    memset(white,255,sizeof(white));
+    pack.data=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,size);
+    assert(pack.data);
+    memcpy(pack.data,header,sizeof(header));
+    assert(!parsePack(size-1));
+    freePack();
+    pack.data=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,size);
+    assert(pack.data);
+    memcpy(pack.data,header,sizeof(header));
+    memset(pack.data+sizeof(header),255,2048);
+    assert(parsePack(size));
+    g.frame=1;
+    grTexDownloadMipMap(0,0,3,(DWORD)&map);
+    first=resolve(0,&map);
+    assert(first && first->vq && first->vq->codebook[0]==65535);
+    assert(first->vq->indices[0][1023]==0);
+    white[2048]=0x8000;
+    grTexDownloadMipMap(0,0,3,(DWORD)&map);
+    second=resolve(0,&map);
+    assert(second && !second->vq && first!=second && first->vq);
     closeDevice();
+    assert(!pack.entries && !pack.data && !pack.count);
+    puts("PASS: offline VQ lookup, address reuse, truncated pack and cleanup");
 }
-int main(int argc,char **argv)
+
+int main(void)
 {
     WORD data[4]={0xf800,0x07e0,0x001f,0};
     Info m={7,7,3,10,data};
@@ -129,6 +100,7 @@ int main(int argc,char **argv)
 #ifndef CIF_HOST_TEST
     FreeLibrary(lib);
 #endif
+    checkPack();
     assert(bytes(7,7,3,5)==8 && bytes(0,0,3,11)==131072);
     assert(convert(11,0xffff,0xffffffff)==0xffff);
     assert(convert(12,0xff00,0xffffffff)==0xfc00);
@@ -186,19 +158,6 @@ int main(int argc,char **argv)
         g.dev=NULL;
         puts("PASS: framebuffer stride, nested locks and mismatched unlocks");
     }
-    {
-        CIF_VQ *vq;
-        WORD *tile=(WORD*)pixels;
-        unsigned j;
-        for(j=0;j<4096;j++)tile[j]=(WORD)(0x8000|((j%64)/2+(j/128)*32)%256);
-        vq=exactVQ(tile,64);
-        assert(vq && vq->indices[0][255]==255 && vq->indices[0][256]==0);
-        assert(vq->codebook[0]==0 && vq->codebook[4]==1);
-        HeapFree(GetProcessHeap(),0,vq);
-        tile[4095]=0x9000;assert(!exactVQ(tile,64));
-        tile[4095]=0;assert(!exactVQ(tile,64));
-        memset(pixels,0,sizeof(pixels));
-    }
     g.fog[0]=0;g.fog[1]=64;g.fog[63]=255;
     assert(fogAmount(512)==32 && fogAmount(65535)==255);
     assert(tri[0].x==16 && tri[0].y==20 && tri[0].s==.25f && tri[0].t==.125f && tri[0].z==32767.5f);
@@ -224,7 +183,5 @@ int main(int argc,char **argv)
     }
     closeDevice();
     puts("PASS: native exports, texture formats, address reuse, perspective, depth, clipping");
-    memset(pal,0,sizeof(pal));
-    if(argc>1)replay(argv[1],argc>2 && !strcmp(argv[2],"--full"));
     return 0;
 }

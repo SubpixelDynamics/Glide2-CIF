@@ -1,6 +1,6 @@
 # Build Glide2-CIF
 
-Use Windows Command Prompt in the repository root. You need Python 3.9
+Use Windows Command Prompt in the repository root. The DLL build needs Python 3.9
 or newer on PATH and Visual C++ 6.0 SP6 for x86.
 
 ## Compiler setup
@@ -51,3 +51,19 @@ package.cmd
 [Install](README.md#installation) **`build\native\GLIDE2X.DLL`** or
 use the ZIP in `build\release`. The ZIP contains the DLL, optional
 settings and installation instructions.
+
+## Standalone converter
+
+To build `NFS2VQ.exe`, use Visual Studio 2022 with the x86 C++ tools
+and a checkout of [UVQConv](https://github.com/SubpixelDynamics/UVQConv).
+Run these commands from the repository root in a fresh Command Prompt.
+
+```bat
+git clone https://github.com/SubpixelDynamics/UVQConv.git C:\Dev\UVQConv
+set "UVQCONV=C:\Dev\UVQConv"
+vq.cmd
+```
+
+Run [the converter](README.md#optional-texture-compression) from
+`build`. To include it in the ZIP, run `package.cmd --with-converter`
+in the original DLL build shell after both builds complete.

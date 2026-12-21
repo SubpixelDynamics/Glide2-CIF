@@ -22,6 +22,10 @@ def summary(path):
            "dropped": sum(r["drops"] for r in rows)}
     for name in ["errors", "restores", "other", "reduced", "uploads", "evictions"]:
         out[name] = max(r[name] for r in rows)
+    if "vq_fallbacks" in rows[0]:
+        out["vq_fallbacks"] = max(r["vq_fallbacks"] for r in rows)
+        out["max_visible_vq"] = max(r["vq_used"] for r in rows)
+        out["max_resident_vq_bytes"] = max(r["vq_bytes"] for r in rows)
     for phase, name in enumerate(["frontend", "track", "rear_view"]):
         # A loading interval belongs to neither side of a phase change.
         clean = [b for a, b in zip(rows, rows[1:]) if a["phase"] == b["phase"] == phase

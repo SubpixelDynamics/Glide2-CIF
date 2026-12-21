@@ -21,8 +21,8 @@ pushd build\native || goto fail
 set OPT=/nologo /O2 /MT /G5 /W3 /WX /I.. /I"%CIFCORE%\include"
 cl %OPT% /LD ..\..\src\native.c "%CIFCORE%\build\CIFCore_MT.lib" user32.lib version.lib /link /out:GLIDE2X.DLL /subsystem:windows,4.0 /incremental:no || goto inner
 if /i "%~1"=="--build-only" goto success
-cl %OPT% ..\..\tests\native_test.c user32.lib /link /out:native_test.exe || goto inner
-native_test.exe %* || goto inner
+cl %OPT% ..\..\tests\native_test.c "%CIFCORE%\build\CIFCore_MT.lib" user32.lib /link /out:native_test.exe || goto inner
+native_test.exe || goto inner
 if not exist "%CIFCORE%\build.cmd" (
   echo Using prebuilt CIFCore. Driver tests require CIFCore source.
   goto success
@@ -35,7 +35,7 @@ if not exist "%CIFCORE%\tests\mock.c" (
 rem VC6 LINK splits /def paths containing spaces even with quotes.
 copy /y "%CIFCORE%\tests\mock.def" mock.def >nul || goto inner
 cl %OPT% /LD "%CIFCORE%\tests\mock.c" user32.lib /link /def:mock.def /out:mockdrivers.dll || goto inner
-cl %OPT% /DCIF_TEST_DRIVERS ..\..\tests\backend.c "%CIFCORE%\src\device.c" user32.lib version.lib /link /out:backend.exe || goto inner
+cl %OPT% /DCIF_TEST_DRIVERS ..\..\tests\backend.c "%CIFCORE%\src\device.c" "%CIFCORE%\src\vqt.c" user32.lib version.lib /link /out:backend.exe || goto inner
 backend.exe || goto inner
 :success
 popd

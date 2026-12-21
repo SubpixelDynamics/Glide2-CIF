@@ -12,9 +12,6 @@
 #ifndef CIF_INDEX_MIN
 #define CIF_INDEX_MIN 32
 #endif
-#ifdef CIF_EXACT_VQ
-#include "exactvq.inc"
-#endif
 typedef struct { DWORD smallLod,large,aspect,fmt; void *data; } Info;
 typedef struct {
     DWORD addr,fmt,side,stamp,pal,key,frame;
@@ -64,17 +61,13 @@ static BOOL CALLBACK gridWindow(HWND window, LPARAM dst)
     return FALSE;
 }
 
-#ifdef CIF_GRID_CAPTURE
-#include "grid.inc"
-#endif
 static void logmsg(const char *s)
 {
-#ifdef CIF_GRID_CAPTURE
-    gridLog(s);
-#endif
     OutputDebugStringA(s);
     OutputDebugStringA("\r\n");
 }
+
+#include "vqpack.inc"
 
 static DWORD bytes(DWORD lod,DWORD large,DWORD aspect,DWORD fmt)
 {
@@ -228,12 +221,7 @@ static CIF_Texture *resolve(DWORD addr,const Info *info)
     slot->stamp=stamp;slot->pal=pal;slot->key=key;slot->frame=g.frame;
     slot->map.base.id=(unsigned)(slot-g.images)+1;slot->map.base.revision=++g.revision;
     slot->map.base.width=slot->map.base.height=side;slot->map.base.texels=pixels;
-#ifdef CIF_EXACT_VQ
-    if(slot->map.base.vq)HeapFree(GetProcessHeap(),0,(void*)slot->map.base.vq);
-    slot->map.base.vq=NULL;
-    if(info->fmt==11 && !slot->hasKey && g.fogMode==2)
-        slot->map.base.vq=exactVQ(pixels,side);
-#endif
+    slot->map.base.vq=info->fmt==11 && !slot->hasKey ? lookupVQ(pixels,side) : NULL;
     return &slot->map.base;
 }
 
@@ -263,9 +251,7 @@ static unsigned fogAmount(DWORD code)
     return lo;
 }
 
-#ifndef CIF_GRID_CAPTURE
 #include "meter.inc"
-#endif
 /* Optional local settings, independent of the game's working directory. */
 static void options(void)
 {
@@ -279,9 +265,11 @@ static void options(void)
     if(!base || base-file+1+sizeof("NFS2CIF.INI")>sizeof(file))return;
     lstrcpyA(base+1,"NFS2CIF.INI");
     g.glideSkyFog=GetPrivateProfileIntA("Rendering","GlideSkyFog",0,file)==1;
-#ifndef CIF_GRID_CAPTURE
     if(GetPrivateProfileIntA("Rendering","Profile",0,file)==1)startMeter(file);
-#endif
+    if(GetPrivateProfileIntA("Rendering","UseVQ",0,file)==1){
+        lstrcpyA(base+1,"NFS2.VQP");
+        loadPack(file);
+    }
 }
 
 /* The sky overlay uses source alpha plus one, without depth or keying.
@@ -488,11 +476,9 @@ static void triangle(const float *a,const float *b,const float *c)
 {
     CIF_Vertex *p;
     if(g.clip[0]>=g.clip[2] || g.clip[1]>=g.clip[3])return;
-#ifndef CIF_KEEP_EMPTY
     if(sameBin(a,b,c) || sameBin(a+1,b+1,c+1)){
         g.empty++;return;
     }
-#endif
     if(g.n+3>VMAX){g.dropped++;return;}
     p=g.vertices+g.n;
     unpack(p,a);unpack(p+1,b);unpack(p+2,c);
@@ -534,13 +520,11 @@ static void closeDevice(void)
 {
     unsigned i;
     if(g.dev)CIF_Close(g.dev);
-#ifndef CIF_GRID_CAPTURE
     stopMeter();
-#endif
     for(i=0;i<CIF_MAX_TEXTURES;i++)if(g.images[i].map.base.texels){
-        if(g.images[i].map.base.vq)HeapFree(GetProcessHeap(),0,(void*)g.images[i].map.base.vq);
         HeapFree(GetProcessHeap(),0,(void*)g.images[i].map.base.texels);
     }
+    freePack();
     ZeroMemory(&g,sizeof(g));
 }
 
@@ -579,9 +563,6 @@ static DWORD dispatch(DWORD id,DWORD *a)
     case ID_grSstQueryHardware:memcpy((void*)a[0],board,sizeof(board));return 1;
     case ID_grGlideGetVersion:lstrcpyA((char*)a[0],"Glide 2.4");break;
     case ID_grSstWinOpen:
-#ifdef CIF_GRID_CAPTURE
-        gridLog("retail grSstWinOpen");
-#endif
         if(a[1]!=7 || a[3] || a[4] || a[5]!=2 || a[6]!=1 || g.dev)return 0;
         w=a[0]?(HWND)a[0]:GetActiveWindow();
         if(!w)w=GetFocus();
@@ -590,9 +571,6 @@ static DWORD dispatch(DWORD id,DWORD *a)
         if(!w || GetWindowThreadProcessId(w,NULL)!=GetCurrentThreadId())return 0;
         g.dev=CIF_Open(w,640,480,logmsg);
         if(g.dev)options();
-#ifdef CIF_GRID_CAPTURE
-        gridLog(g.dev?"CIF_Open succeeded":"CIF_Open failed");
-#endif
         g.frame=1;g.clip[2]=640;g.clip[3]=480;g.target=1;
         return g.dev!=NULL;
     case ID_grGlideShutdown:case ID_grSstWinClose:closeDevice();break;
@@ -673,16 +651,10 @@ static DWORD dispatch(DWORD id,DWORD *a)
     case ID_grChromakeyValue:g.selected=NULL;g.key=a[0]&0xffffff;break;
     case ID_grChromakeyMode:g.selected=NULL;g.masked=a[0];break;
     case ID_grClipWindow:
-#ifndef CIF_GRID_CAPTURE
         if(meter.rows){
             if(a[0]==486 && a[1]==40 && a[2]==636)meter.phase=2;
             else if(!meter.phase)meter.phase=1;
         }
-#endif
-#ifdef CIF_GRID_CAPTURE
-        if(!gridSeen)gridSeen=1;
-        if(a[0]==486 && a[1]==40 && a[2]==636)gridSeen=2;
-#endif
         for(i=0;i<4;i++)g.clip[i]=min(a[i],(i&1)?480UL:640UL);break;
     case ID_grDepthMask:g.write=a[0];break;
     case ID_grDepthBufferMode:g.mode=a[0];break;
@@ -706,14 +678,8 @@ static DWORD dispatch(DWORD id,DWORD *a)
         g.target=a[0];break;
     case ID_grBufferClear:clearRect(a[0],a[2]);break;
     case ID_grBufferSwap:
-#ifdef CIF_BENCH_CAPTURE
-        profile();
-#elif defined(CIF_GRID_CAPTURE)
-        gridPresent();
-#else
         if(!(meter.rows?measuredSwap():submitPass(CIF_FLIP,NULL,NULL)))
             logmsg("NFS CIF submission failed");
-#endif
         if(g.dropped)logmsg("NFS CIF dropped primitives");
         g.selected=NULL;g.dropped=g.b=g.n=0;g.frame++;break;
     case ID_grLfbLock:return lockBuffer(a);
