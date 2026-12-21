@@ -1,0 +1,27 @@
+/build/
+__pycache__/
+*.TRC
+*.trc
+*.PKT
+*.pkt
+*.RAW
+*.raw
+
+# Compiler output and local captures
+*.obj
+*.lib
+*.exp
+*.pdb
+*.dll
+*.exe
+*.zip
+*.iso
+*.vhd
+*.img
+*.bin
+*.csv
+*.jsonl
+*.png
+CIFLOG.TXT
+CIFRUN.TXT
+/local/

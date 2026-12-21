@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proving Grounds • Glide and ATI 3D CIF</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#11141a;color:#f5f7f9;font:15px/1.5 system-ui,sans-serif}
+main{width:min(94%,1340px);margin:30px auto}
+header{display:flex;align-items:center;gap:20px;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:clamp(23px,3.4vw,38px);letter-spacing:-1px;margin:4px 0 0}
+small{color:#aeb8c6;font-weight:600;letter-spacing:1.5px}
+button{color:#e7edf3;cursor:pointer;background:#252a33;border:1px solid #414754;border-radius:5px;font:inherit;padding:8px 14px}
+button[aria-pressed=true]{color:#101217;background:#b3e6ef;border-color:#b3e6ef}
+button:focus-visible,input:focus-visible{outline:3px solid #ffaa63;outline-offset:3px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}
+p{color:#bdc6d1;margin:8px 0 18px}
+#views,#liveRuns,#samples{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.crop{position:relative;overflow:hidden}
+.crop>img,.crop>span{position:absolute}
+.crop>span{outline:1px solid white;box-shadow:0 0 0 2px #111}
+#samples p{font-variant-numeric:tabular-nums;margin-bottom:8px}
+#patches{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}
+summary{cursor:pointer;font-size:18px;font-weight:600;padding:12px 0}
+details{margin-top:24px;border-top:1px solid #373e4a}
+figure{margin:0;min-width:0}figcaption{font-weight:650;margin-bottom:7px}
+figure:first-child figcaption{color:#f6b77f}
+figure+figure figcaption{color:#9de0ef}
+img{width:100%;display:block;height:auto;image-rendering:pixelated}
+#stack{position:relative;max-width:800px;margin:auto}
+#stack>div{position:relative}
+#wipe{position:absolute;inset:0;clip-path:inset(0 0 0 var(--pos))}
+#rule{width:2px;height:100%;background:white;left:var(--pos);position:absolute;top:0;pointer-events:none}
+input{width:100%;margin:15px 0 0;accent-color:#b3e6ef;cursor:ew-resize}
+label{display:flex;justify-content:space-between}
+#score{display:flex;flex-wrap:wrap;gap:16px 42px;margin:24px 0;border-block:1px solid #373e4a;padding:14px 0}
+#score b{font-size:21px;display:block;font-variant-numeric:tabular-nums}
+#score span{color:#c3ccd4}
+#score sup{font-size:12px;color:#a4adba}
+#views[hidden],#stack[hidden]{display:none}
+@media(max-width:750px){#views,#liveRuns,#samples{grid-template-columns:1fr}main{margin-top:15px}}
+</style>
+<main>
+<header><div><small>SUBPIXEL DYNAMICS &nbsp; / &nbsp; NFS II SE</small>
+<h1>Proving Grounds</h1></div>
+<div><button id="fog" type="button" aria-pressed="false" hidden>Use Glide-style fog</button>
+<button id="mode" type="button" aria-pressed="false">Compare with slider</button></div></header>
+<p>Windows 98 in 86Box · 640 × 480 · Matched Glide command streams · Pre-gamma framebuffer captures</p>
+<nav id="shots" aria-label="Scene"></nav>
+<section id="views">
+<figure><figcaption>Voodoo Graphics · Glide 2.4</figcaption><img id="ref" alt=""></figure>
+<figure><figcaption id="driver">ATI 3D Rage Pro · 4 MB · CIF</figcaption><img id="cif" alt=""></figure>
+</section>
+<section id="stack" hidden style="--pos:50%">
+<label for="range"><strong>Voodoo Graphics</strong><strong>Rage Pro</strong></label>
+<div><img id="base" alt=""><img id="wipe" alt=""><div id="rule"></div></div>
+<input id="range" aria-label="Move the comparison boundary" type="range" min="0" max="100" value="50">
+</section>
+<p id="caption" aria-live="polite"></p>
+<div id="score"></div>
+<p>Mean absolute error compares each red, green and blue channel on a 0–255 scale. The final percentage counts pixels where any channel differs by more than 32. These images compare the 16-bit framebuffers before display correction. The CIF captures replay the same commands, palettes and texture data as the Voodoo frames.</p>
+<details id="inspect">
+<summary>Inspect details · Matched close-ups</summary>
+<div id="patches" role="group" aria-label="Choose a detail"></div>
+<div id="samples" aria-live="polite"></div>
+<p id="bounds"></p>
+<p>The white rectangle marks the pixels sampled in both images. Luma weights red, green and blue by 0.2126, 0.7152 and 0.0722 on a 0–255 scale. The spread runs from the 5th to the 95th percentile. A wider spread means more local contrast in that patch.</p>
+</details>
+<details id="control" hidden>
+<summary>Live game runs · Software and ATI CIF</summary>
+<p>These separate runs show the original software executable and the 3dfx executable through the CIF wrapper. Camera, traffic and race time differ. The scores and sky control above apply only to the matched replays.</p>
+<div id="liveRuns"></div>
+</details>
+</main>
+<script>
+const scenes=/*DATA*/[];
+const ui=id=>document.getElementById(id);
+const control=/*CONTROL*/null;
+if(control){
+ ui("control").hidden=false;
+ for(const [src,caption,build] of [["software","softCaption","NFS2SEN.EXE · 8-bit software"],["live","liveCaption","NFS2SEA.EXE · 16-bit ATI CIF"]]){
+  const figure=document.createElement("figure"), title=document.createElement("figcaption");
+  const image=document.createElement("img"), text=document.createElement("p");
+  title.textContent=build;image.src=control[src];image.alt=control[caption];text.textContent=control[caption];
+  figure.append(title,image,text);ui("liveRuns").append(figure);
+ }
+}
+let current=0, extraFog=false, detail=0;
+ui("fog").hidden=!scenes[0].fog;
+ui("fog").onclick=()=>{
+ extraFog=!extraFog;
+ ui("fog").setAttribute("aria-pressed",extraFog);
+ ui("fog").textContent=extraFog?"Use original CIF look":"Use Glide-style fog";
+ select(current);
+};
+const buttons=scenes.map((s,i)=>{
+ const button=document.createElement("button");
+ button.type="button";button.textContent=s.name;
+ button.onclick=()=>select(i);ui("shots").append(button);return button;
+});
+function inspect(i){
+ detail=i;
+ const scene=scenes[current], sample=scene.details[i], [x,y,w,h]=sample.rect;
+ const cw=Math.max(w+32,220), ch=Math.max(h+32,124);
+ const cx=Math.max(0,Math.min(640-cw,Math.floor(x+(w-cw)/2)));
+ const cy=Math.max(0,Math.min(480-ch,Math.floor(y+(h-ch)/2)));
+ const pct=n=>n*100+"%";
+ Array.from(ui("patches").children).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
+ ui("samples").replaceChildren();
+ for(const [key,title] of [["ref","Voodoo Graphics"],[extraFog?"fog":"cif",extraFog?"Rage Pro · Glide-style fog":"Rage Pro · CIF"]]){
+  const figure=document.createElement("figure"), cap=document.createElement("figcaption");
+  const box=document.createElement("div"), img=document.createElement("img"), outline=document.createElement("span");
+  const numbers=document.createElement("p"), data=sample[key];
+  cap.textContent=title+" · "+sample.title;
+  box.className="crop";box.style.aspectRatio=cw+"/"+ch;
+  img.src=scene[key];img.alt=sample.title+" in "+scene.name+" on "+title;
+  Object.assign(img.style,{left:pct(-cx/cw),top:pct(-cy/ch),width:pct(640/cw),height:pct(480/ch)});
+  Object.assign(outline.style,{left:pct((x-cx)/cw),top:pct((y-cy)/ch),width:pct(w/cw),height:pct(h/ch)});
+  box.append(img,outline);
+  numbers.textContent="Mean luma "+data.mean.toFixed(1)+" · Spread "+data.span.toFixed(1);
+  figure.append(cap,box,numbers);ui("samples").append(figure);
+ }
+ ui("bounds").textContent="Sampled "+w+" × "+h+" pixels at ("+x+", "+y+") in the original frame.";
+}
+function select(n){
+ if(n!==current)detail=0;
+ current=n;
+ const s=scenes[n], score=extraFog?s.other:s.score;
+ ui("driver").textContent="ATI 3D Rage Pro · 4 MB · CIF"+(extraFog?" · Glide-style fog":"");
+ buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===n));
+ for(const a of ["ref","base"]){ui(a).src=s.ref;ui(a).alt="Voodoo Graphics, "+s.name;}
+ for(const a of ["cif","wipe"]){ui(a).src=extraFog?s.fog:s.cif;ui(a).alt="ATI Rage Pro, "+s.name;}
+ ui("caption").textContent=s.caption;
+ ui("patches").replaceChildren(...s.details.map((d,i)=>{
+  const b=document.createElement("button");
+  b.type="button";b.textContent=d.title;b.onclick=()=>inspect(i);return b;
+ }));
+ inspect(detail);
+ const metrics=[["Full frame",score.frame.mae]];
+ if(s.key!=="MENU")metrics.push(["Track",score.track.mae],["HUD",score.hud.mae],["Course map",score.map.mae],["Sky",score.sky.mae]);
+ if(["MIRROR","ACTIVE","PLAY"].includes(s.key))metrics.push(["Rear-view mirror",score.mirror.mae]);
+ ui("score").innerHTML=metrics.map(([title,x])=>"<span>"+title+"<b>"+x.toFixed(2)+" <sup>MAE</sup></b></span>").join("")+
+ "<span>Pixels over 32<b>"+score.frame.pct_over_32.toFixed(3)+"%</b></span>";
+}
+ui("range").oninput=e=>ui("stack").style.setProperty("--pos",e.target.value+"%");
+ui("mode").onclick=()=>{
+ const on=ui("stack").hidden;
+ ui("stack").hidden=!on;ui("views").hidden=on;
+ ui("mode").setAttribute("aria-pressed",on);
+ ui("mode").textContent=on?"Compare side by side":"Compare with slider";
+};
+select(scenes[0].key==="MENU"?1:2);
+</script>
+</html>
