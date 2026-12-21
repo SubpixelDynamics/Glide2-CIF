@@ -39,8 +39,15 @@ files = {"GLIDE2X.DLL": data}
 converter = Path("build/NFS2VQ.exe")
 if args.with_converter:
     exe = converter.read_bytes()
-    if exe[:2] != b"MZ" or b"NFS2VQ.exe" not in exe:
+    if len(exe) < 64 or exe[:2] != b"MZ" or b"NFS2VQ.exe" not in exe:
         sys.exit("expected the standalone NFS2VQ converter")
+    pe, = struct.unpack_from("<I", exe, 0x3c)
+    if (exe[pe:pe+6] != b"PE\x00\x00\x4c\x01"
+            or pe + 24 + 70 > len(exe)
+            or struct.unpack_from("<H", exe, pe+24)[0] != 0x10b
+            or struct.unpack_from("<HH", exe, pe+24+48) != (4, 0)
+            or struct.unpack_from("<H", exe, pe+24+68)[0] != 3):
+        sys.exit("expected an x86 console converter for subsystem 4.0. Run vq.cmd.")
     files["NFS2VQ.exe"] = exe
 for name in ["README.TXT","NFS2CIF.INI"]:
     text = Path("release",name).read_text(encoding="ascii").strip()

@@ -28,6 +28,12 @@ with tempfile.TemporaryDirectory() as folder:
     (tracks / "TR000.QFS").write_bytes(qfs.read_bytes())
     subprocess.run([exe, root], cwd=root, check=True)
     assert dest.read_bytes() == data
+    backup = root / "NFS2.BAK"
+    assert not backup.exists()
+    backup.write_bytes(b"keep")
+    assert subprocess.run([exe, root], cwd=root, capture_output=True).returncode == 1
+    assert backup.read_bytes() == b"keep" and dest.read_bytes() == data
+    assert not list(root.glob("*.tmp"))
     for bad in [stream[:7], stream[:-10], bytes.fromhex("10fb00000c0403fc")]:
         qfs.write_bytes(bad)
         assert subprocess.run([exe, qfs], cwd=root, capture_output=True).returncode == 1

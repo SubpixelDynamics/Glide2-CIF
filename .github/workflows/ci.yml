@@ -22,6 +22,7 @@ jobs:
   host:
     outputs:
       core: ${{ steps.core.outputs.commit }}
+      uvq: ${{ steps.uvq.outputs.commit }}
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -38,6 +39,7 @@ jobs:
           path: CIFCore
           persist-credentials: false
       - name: Check out the UVQConv encoder
+        id: uvq
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: SubpixelDynamics/UVQConv
@@ -49,17 +51,8 @@ jobs:
         working-directory: glide
         run: call ci\host.cmd
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: NFS2VQ
-          if-no-files-found: error
-          path: glide/build/NFS2VQ.exe
-
   renderer:
     needs: host
-    permissions:
-      actions: read
-      contents: read
     if: >-
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && vars.ENABLE_VC6_BUILDS == 'true')) &&
@@ -96,16 +89,14 @@ jobs:
           path: ati
           ssh-key: ${{ secrets.ATI_SDK_DEPLOY_KEY }}
           persist-credentials: false
-      - name: Retrieve the tested converter
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          CORE: ${{ needs.host.outputs.core }}
-        run: |
-          if (!$env:CORE -or (git -C CIFCore rev-parse HEAD) -ne $env:CORE) { throw "CIFCore revision mismatch" }
-          gh run download "$env:GITHUB_RUN_ID" --name NFS2VQ --dir glide/build
-      - name: Build, test and package the native DLL
+      - name: Check out the UVQConv encoder
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: SubpixelDynamics/UVQConv
+          ref: ${{ needs.host.outputs.uvq }}
+          path: UVQConv
+          persist-credentials: false
+      - name: Build, test and package the DLL and converter with VC6
         working-directory: glide
         shell: cmd
         env:
@@ -146,4 +137,4 @@ jobs:
           sha256sum "$archive" > SHA256SUMS.txt
           gh release create "$tag" "$archive" SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "Glide2-CIF main build $GITHUB_RUN_NUMBER" \
-            --notes "Need for Speed II Special Edition on ATI 3D Rage Pro. Copy GLIDE2X.DLL beside NFS2SEA.EXE. Optional NFS2VQ.exe runs on modern Windows. Built from $GITHUB_SHA with CIFCore ${{ needs.host.outputs.core }}."
+            --notes "Need for Speed II Special Edition on ATI 3D Rage Pro. Copy GLIDE2X.DLL beside NFS2SEA.EXE. NFS2VQ.exe converts track textures on Windows 98 or newer. Built from $GITHUB_SHA with CIFCore ${{ needs.host.outputs.core }} and UVQConv ${{ needs.host.outputs.uvq }}."

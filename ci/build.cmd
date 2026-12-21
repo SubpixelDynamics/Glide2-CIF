@@ -9,5 +9,7 @@ if exist "%CIFCORE%\build.cmd" (
   python "%CIFSDK%\..\ci\verify.py" || exit /b 1
 )
 call test.cmd || exit /b 1
+call vq.cmd || exit /b 1
+python -B tests\vq_test.py || exit /b 1
 call package.cmd --with-converter || exit /b 1
 exit /b 0

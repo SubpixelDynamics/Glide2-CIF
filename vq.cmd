@@ -2,11 +2,23 @@
 setlocal
 pushd "%~dp0" || exit /b 1
 if not defined UVQCONV set "UVQCONV=%CD%\..\UVQConv"
-if /i not "%VSCMD_ARG_TGT_ARCH%"=="x86" call "%UVQCONV%\ci\vs2022.cmd" x86 || goto fail
 if not exist build mkdir build
-cl /nologo /std:c++17 /O2 /MT /EHsc /D_CRT_SECURE_NO_WARNINGS /I"%UVQCONV%\Src" tools\vqencode.cpp /Fobuild\NFS2VQ.obj /Febuild\NFS2VQ.exe || goto fail
+python -B tools\encoder.py "%UVQCONV%\Src\UVQConv.cpp" || goto fail
+if /i "%~1"=="--host" (
+  set "FLAGS=/EHsc /D_CRT_SECURE_NO_WARNINGS"
+  set "LINKFLAGS="
+) else (
+  if not defined CIFVSDIR set "CIFVSDIR=%CD%\..\VC6-SP6"
+  call :activate || goto fail
+  set "FLAGS=/GX /G5"
+  set "LINKFLAGS=/subsystem:console,4.0"
+)
+cl /nologo /O2 /MT %FLAGS% /Ibuild tools\vqencode.cpp /Fobuild\NFS2VQ.obj /Febuild\NFS2VQ.exe /link %LINKFLAGS% || goto fail
 popd
 exit /b 0
+:activate
+call "%CIFVSDIR%\activate.cmd"
+exit /b %errorlevel%
 :fail
 popd
 exit /b 1

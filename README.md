@@ -39,7 +39,7 @@ UseVQ=0
 
 ## Optional texture compression
 
-Run the included `NFS2VQ.exe` on Windows 10 or 11. The converter needs
+Run `NFS2VQ.exe` on Windows 98 or newer. The converter needs
 no Python installation or compiler. Open Command Prompt in the extracted
 release folder and replace `D:` with your game CD drive.
 

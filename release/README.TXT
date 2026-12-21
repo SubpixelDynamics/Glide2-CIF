@@ -26,7 +26,7 @@ UseVQ=0 disables texture compression. VQ reduces texture memory use
 and can slow rendering in 86Box.
 
 To enable VQ, open Command Prompt in the extracted release folder on
-Windows 10 or 11. Run the following command with your game CD drive.
+Windows 98 or newer. Run the following command with your game CD drive.
 
     NFS2VQ.exe D:\
 

@@ -54,9 +54,9 @@ settings and installation instructions.
 
 ## Standalone converter
 
-To build `NFS2VQ.exe`, use Visual Studio 2022 with the x86 C++ tools
-and a checkout of [UVQConv](https://github.com/SubpixelDynamics/UVQConv).
-Run these commands from the repository root in a fresh Command Prompt.
+Use the same VC6 environment as the DLL and a checkout of
+[UVQConv](https://github.com/SubpixelDynamics/UVQConv). Python extracts
+the encoder at build time. The resulting EXE runs on its own.
 
 ```bat
 git clone https://github.com/SubpixelDynamics/UVQConv.git C:\Dev\UVQConv
@@ -66,4 +66,4 @@ vq.cmd
 
 Run [the converter](README.md#optional-texture-compression) from
 `build`. To include it in the ZIP, run `package.cmd --with-converter`
-in the original DLL build shell after both builds complete.
+after both builds complete.

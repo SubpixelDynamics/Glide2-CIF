@@ -14,7 +14,7 @@ set OPT=/nologo /W3 /WX /O2 /MT /I.. /I"%CIFCORE%\include" /D_CRT_SECURE_NO_WARN
 cl %OPT% /DCIF_HOST_TEST ..\..\tests\native_test.c "%CIFCORE%\src\vqt.c" user32.lib /link /out:native_test.exe || exit /b 1
 native_test.exe || exit /b 1
 popd
-call vq.cmd || exit /b 1
+call vq.cmd --host || exit /b 1
 python -B tests\vq_test.py || exit /b 1
 python -B tests\profile_test.py || exit /b 1
 exit /b 0

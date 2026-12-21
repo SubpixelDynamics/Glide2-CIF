@@ -1,16 +1,21 @@
 // Offline Windows converter for the SE track archives on the game CD.
+#define NOMINMAX
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
 #include <set>
 #include <string>
 #include <stdexcept>
 #include <vector>
-#include <memory>
-#define NOMINMAX
-#define main uvq_converter_main
-#include "UVQConv.cpp"
-#undef main
+
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned int u32;
+typedef int i32;
+typedef __int64 i64;
+#include "uvqencoder.inc"
 
 static int channel(u16 x, int shift, int mask)
 {
@@ -25,7 +30,8 @@ static int encode(FILE *out, unsigned n, const u16 *pixels)
     FBlockSet set;
     if (!set.Init(n*n/4)) return -1;
     u32 a=2166136261u, b=5381;
-    for (unsigned i=0; i<n*n; ++i) {
+    unsigned i;
+    for (i=0; i<n*n; ++i) {
         a=(a^pixels[i])*16777619u;
         b=b*33+pixels[i];
     }
@@ -42,7 +48,7 @@ static int encode(FILE *out, unsigned n, const u16 *pixels)
     qsort(distinct,num,sizeof(FBlock),UVQ_BlockCompare);
     UVQ_TrainCodebook(distinct,num,cb,0);
     unsigned error=0, outliers=0;
-    for (unsigned i=0; i<count; ++i) {
+    for (i=0; i<count; ++i) {
         indices[i]=(u8)UVQ_NearestCode(blocks[i],cb,0);
         for (unsigned j=0; j<4; ++j) {
             u16 x=blocks[i][j], y=cb[indices[i]][j];
@@ -61,13 +67,19 @@ static int encode(FILE *out, unsigned n, const u16 *pixels)
     return 1;
 }
 
-namespace fs = std::filesystem;
-using Bytes = std::vector<u8>;
-using Maps = std::set<std::vector<u16>>;
+typedef std::vector<u8> Bytes;
+typedef std::set<std::vector<u16> > Maps;
+typedef std::vector<std::string> Paths;
+
+static unsigned byteAt(const Bytes &data, size_t pos)
+{
+    if (pos>=data.size()) throw std::runtime_error("Truncated QFS data");
+    return data[pos];
+}
 
 static unsigned word(const Bytes &data, size_t pos)
 {
-    return data.at(pos) | (unsigned(data.at(pos+1)) << 8);
+    return byteAt(data,pos) | (unsigned(byteAt(data,pos+1)) << 8);
 }
 
 static unsigned dword(const Bytes &data, size_t pos)
@@ -79,26 +91,25 @@ static unsigned dword(const Bytes &data, size_t pos)
 static Bytes unpack(const Bytes &src)
 {
     if (word(src,0)!=0xfb10) throw std::runtime_error("Expected an SE QFS archive");
-    const unsigned size=(src.at(2)<<16) | (src.at(3)<<8) | src.at(4);
+    const unsigned size=(byteAt(src,2)<<16) | (byteAt(src,3)<<8) | byteAt(src,4);
     Bytes out;
     out.reserve(size);
     size_t i=5;
-    auto next=[&]() { return unsigned(src.at(i++)); };
     while (i<src.size()) {
-        const unsigned op=next();
+        const unsigned op=byteAt(src,i++);
         unsigned literal=op&3, count=0, distance=0;
         if (op<128) {
             count=((op&28)>>2)+3;
-            distance=((op&96)<<3)+next()+1;
+            distance=((op&96)<<3)+byteAt(src,i++)+1;
         } else if (op<192) {
-            unsigned b=next();
+            unsigned b=byteAt(src,i++);
             literal=b>>6;
             count=(op&63)+4;
-            distance=(b&63)*256+next()+1;
+            distance=(b&63)*256+byteAt(src,i++)+1;
         } else if (op<224) {
-            unsigned b=next();
-            distance=((op&16)<<12)+256*b+next()+1;
-            count=((op&12)<<6)+next()+5;
+            unsigned b=byteAt(src,i++);
+            distance=((op&16)<<12)+256*b+byteAt(src,i++)+1;
+            count=((op&12)<<6)+byteAt(src,i++)+5;
         } else if (op<252) {
             literal=((op&31)+1)*4;
         }
@@ -111,20 +122,24 @@ static Bytes unpack(const Bytes &src)
             out.push_back(out[out.size()-distance]);
         if (op>=252) break;
     }
-    if (out.size()!=size || size<16 || memcmp(out.data(),"SHPI",4))
+    if (out.size()!=size || size<16 || memcmp(&out[0],"SHPI",4))
         throw std::runtime_error("Invalid track texture directory");
     return out;
 }
 
-static void convert(const fs::path &path, FILE *out, Maps &seen, unsigned &total)
+static void convert(const std::string &path, FILE *out, Maps &seen, unsigned &total)
 {
-    std::ifstream file(path,std::ios::binary|std::ios::ate);
-    auto length=file.tellg();
-    if (length<5 || length>32*1024*1024) throw std::runtime_error("Cannot read track archive");
-    Bytes src(static_cast<size_t>(length));
-    file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(src.data()),src.size()))
-        throw std::runtime_error("Incomplete track archive");
+    FILE *file=fopen(path.c_str(),"rb");
+    if (!file) throw std::runtime_error("Cannot open track archive");
+    long length=fseek(file,0,SEEK_END) ? -1 : ftell(file);
+    if (length<5 || length>32*1024*1024 || fseek(file,0,SEEK_SET)) {
+        fclose(file);
+        throw std::runtime_error("Cannot read track archive");
+    }
+    Bytes src(length);
+    size_t got=fread(&src[0],1,src.size(),file);
+    fclose(file);
+    if (got!=src.size()) throw std::runtime_error("Incomplete track archive");
     const Bytes data=unpack(src);
     unsigned entries=dword(data,8);
     if (entries>(data.size()-16)/8) throw std::runtime_error("Invalid directory length");
@@ -144,7 +159,7 @@ static void convert(const fs::path &path, FILE *out, Maps &seen, unsigned &total
             pixels.push_back(u16(0x8000 | ((v&0xffc0)>>1) | (v&31)));
         }
         if (pixels.size()!=n*n || !seen.insert(pixels).second) continue;
-        int result=encode(out,n,pixels.data());
+        int result=encode(out,n,&pixels[0]);
         if (result<0) throw std::runtime_error("Could not encode or write texture");
         total+=result;
         if (total>1024 || ftell(out)>16777216)
@@ -152,57 +167,94 @@ static void convert(const fs::path &path, FILE *out, Maps &seen, unsigned &total
     }
 }
 
-static void addInput(std::vector<fs::path> &files, fs::path path)
+static bool directory(const std::string &path)
 {
-    if (!fs::is_directory(path)) {
+    DWORD attrs=GetFileAttributesA(path.c_str());
+    return attrs!=0xffffffffUL && (attrs&FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static bool byName(const std::string &a,const std::string &b)
+{
+    return _stricmp(a.c_str(),b.c_str())<0;
+}
+
+static void addInput(Paths &files, std::string path)
+{
+    if (!directory(path)) {
         files.push_back(path);
         return;
     }
-    auto tracks=path / L"GAMEDATA" / L"TRACKS" / L"SE";
-    if (fs::is_directory(tracks)) path=tracks;
+    if (path[path.size()-1]!='\\' && path[path.size()-1]!='/') path+="\\";
+    if (directory(path+"GAMEDATA\\TRACKS\\SE")) path+="GAMEDATA\\TRACKS\\SE\\";
     size_t start=files.size();
-    for (const auto &entry: fs::directory_iterator(path)) {
-        const auto &p=entry.path();
-        if (entry.is_regular_file() && !_wcsnicmp(p.filename().c_str(),L"TR",2) &&
-            !_wcsicmp(p.extension().c_str(),L".QFS")) files.push_back(p);
+    WIN32_FIND_DATAA info;
+    HANDLE h=FindFirstFileA((path+"TR*.QFS").c_str(),&info);
+    if (h!=INVALID_HANDLE_VALUE) {
+        do {
+            if (!(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY))
+                files.push_back(path+info.cFileName);
+        } while (FindNextFileA(h,&info));
+        DWORD error=GetLastError();
+        FindClose(h);
+        if (error!=ERROR_NO_MORE_FILES) throw std::runtime_error("Cannot list track archives");
     }
     if (start==files.size()) throw std::runtime_error("No TR*.QFS files found");
-    std::sort(files.begin()+start,files.end(),[](const fs::path &a,const fs::path &b) {
-        return _wcsicmp(a.c_str(),b.c_str())<0;
-    });
+    std::sort(files.begin()+start,files.end(),byName);
 }
 
-int wmain(int argc, wchar_t **argv)
+// Win98 lacks MoveFileEx. Keep the previous pack recoverable until the
+// complete temporary file is in place. Never overwrite an existing backup.
+static void install(const char *tmp)
 {
-    if (argc==1 || !wcscmp(argv[1],L"--help") || !wcscmp(argv[1],L"/?")) {
+    const char *name="NFS2.VQP", *backup="NFS2.BAK";
+    bool previous=GetFileAttributesA(name)!=0xffffffffUL;
+    if (previous && (directory(name) || !MoveFileA(name,backup)))
+        throw std::runtime_error("Cannot back up NFS2.VQP. Check for an existing NFS2.BAK.");
+    if (!MoveFileA(tmp,name)) {
+        if (previous && !MoveFileA(backup,name))
+            throw std::runtime_error("Save failed. Restore the previous pack from NFS2.BAK.");
+        throw std::runtime_error("Could not save NFS2.VQP");
+    }
+    if (previous && !DeleteFileA(backup)) puts("Previous pack retained as NFS2.BAK");
+}
+
+int main(int argc, char **argv)
+{
+    if (argc==1 || !strcmp(argv[1],"--help") || !strcmp(argv[1],"/?")) {
         puts("Usage: NFS2VQ.exe D:\\  (or a track folder or one or more QFS files)\n"
              "Creates or replaces NFS2.VQP in the current folder.");
         return argc==1 ? 1 : 0;
     }
-    const fs::path tmp=L"NFS2.VQP."+std::to_wstring(GetCurrentProcessId())+L".tmp";
-    bool created=false;
+    char tmp[MAX_PATH]={0};
+    FILE *out=NULL;
     try {
-        std::vector<fs::path> files;
-        for (int i=1; i<argc; ++i) addInput(files,argv[i]);
-        std::unique_ptr<FILE,decltype(&fclose)> out(_wfopen(tmp.c_str(),L"wbx"),fclose);
-        if (!out) throw std::runtime_error("Run from a writable folder");
-        created=true;
+        Paths files;
+        int i;
+        for (i=1; i<argc; ++i) addInput(files,argv[i]);
+        if (!GetTempFileNameA(".","VQP",0,tmp))
+            throw std::runtime_error("Run from a writable folder");
+        out=fopen(tmp,"wb");
+        if (!out) throw std::runtime_error("Cannot open temporary file");
         unsigned total=0;
-        if (fwrite("NFS2VQ01",1,8,out.get())!=8 || fwrite(&total,4,1,out.get())!=1)
+        if (fwrite("NFS2VQ01",1,8,out)!=8 || fwrite(&total,4,1,out)!=1)
             throw std::runtime_error("Cannot write pack header");
         Maps seen;
-        for (const auto &p: files) {
-            printf("Reading %ls\n",p.filename().c_str());
-            convert(p,out.get(),seen,total);
+        for (size_t j=0; j<files.size(); ++j) {
+            printf("Reading %s\n",files[j].c_str());
+            convert(files[j],out,seen,total);
         }
         if (!total) throw std::runtime_error("No eligible textures");
-        if (fseek(out.get(),8,SEEK_SET) || fwrite(&total,4,1,out.get())!=1 ||
-            fclose(out.release()) || !MoveFileExW(tmp.c_str(),L"NFS2.VQP",MOVEFILE_REPLACE_EXISTING))
-            throw std::runtime_error("Could not save NFS2.VQP");
+        if (fseek(out,8,SEEK_SET) || fwrite(&total,4,1,out)!=1)
+            throw std::runtime_error("Could not write texture count");
+        int status=fclose(out);
+        out=NULL;
+        if (status) throw std::runtime_error("Cannot finish pack");
+        install(tmp);
         printf("Wrote %u textures to NFS2.VQP\n",total);
         return 0;
     } catch (const std::exception &e) {
-        if (created) DeleteFileW(tmp.c_str());
+        if (out) fclose(out);
+        if (tmp[0]) DeleteFileA(tmp);
         fprintf(stderr,"NFS2VQ: %s\n",e.what());
         return 1;
     }
