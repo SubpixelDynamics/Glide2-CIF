@@ -36,6 +36,12 @@ Rebuild older packs to include eligible transparent track textures.
 With a pack loaded, the DLL also uses shared palettes for suitable car,
 HUD and menu textures. No separate conversion is needed for these.
 
+BlitPresent=1 copies the finished frame to the display. Try BlitPresent=0
+for page flipping if the picture tears or the copy is slower on your card.
+Leave GroupBatches=0 for the lowest CPU overhead. Set it to 1 to test
+fewer driver calls without VQ. VQMinSize=128 limits compression to larger
+textures when UseVQ=1. Set it to 64 for all eligible sizes.
+
 Profile=0 disables frame timing. Set it to 1 to save up to 32,768
 frames when you quit normally. The game folder receives the next
 available file from NCF000.CSV through NCF999.CSV.

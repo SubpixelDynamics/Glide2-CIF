@@ -32,6 +32,12 @@ static struct {
     WORD colors[256];
     unsigned usedColors, firstTile;
     DWORD n,b,dropped,unsupported,empty;
+    unsigned mirror,mirrorTriangles,linesSkipped,allowGroup,vqMin,blit;
+    unsigned passCount,clearCount,frameVertices,frameBatches;
+#ifdef CIF_HAS_PASS_PROFILE
+    CIF_PassProfile pass,totals;
+    int timing;
+#endif
     DWORD fogColor,fogMode,cull,dither,alphaCombine,gamma,canFog;
     unsigned glideSkyFog,skyCount;
     CIF_Vertex sky[SKY_MAX];
@@ -100,8 +106,21 @@ static int submitPass(unsigned flags,WORD *pixels,int *fmt)
     finishTiles();
     if(!g.dev || g.locked)return 0;
     if(!g.b && !g.pending && !flags)return 1;
+    ++g.passCount;g.frameVertices+=g.n;g.frameBatches+=g.b;
+    if(g.pending&CIF_CLEAR_COLOR)++g.clearCount;
+#ifdef CIF_COALESCE
+    if(g.allowGroup)flags|=CIF_COALESCE;
+#endif
     ok=CIF_SubmitBatches(g.dev,g.clear,NULL,g.batches,g.b,pixels,fmt,
                          g.pending|flags|(g.target?0:CIF_FRONT));
+#ifdef CIF_HAS_PASS_PROFILE
+    if(g.timing){
+#define ACCUM(field) g.totals.field+=g.pass.field
+        ACCUM(prepare);ACCUM(clear);ACCUM(lock);ACCUM(setup);ACCUM(draw);
+        ACCUM(end);ACCUM(present);ACCUM(switches);ACCUM(states);ACCUM(lists);ACCUM(merged);
+#undef ACCUM
+    }
+#endif
     g.skyCount=0;
     g.pending=0;
     if(!(flags&CIF_FLIP)){g.b=0;g.n=0;g.selected=NULL;}
@@ -277,7 +296,7 @@ static CIF_Texture *resolveMap(DWORD addr,const Info *info,DWORD variant)
     slot->map.base.id=(unsigned)(slot-g.images)+1;slot->map.base.revision=++g.revision;
     slot->map.base.width=slot->map.base.height=side;slot->map.base.texels=pixels;
     slot->variant=variant;
-    slot->map.base.vq=variant!=TEX_ALPHA_ONLY && info->fmt==11 && (!slot->hasKey || slot->zeroKey)
+    slot->map.base.vq=side>=g.vqMin && variant!=TEX_ALPHA_ONLY && info->fmt==11 && (!slot->hasKey || slot->zeroKey)
         ? lookupVQ(pixels,side,slot->hasKey) : NULL;
     slot->compact=0;
     if(variant==TEX_SCREEN && !g.masked &&
@@ -295,11 +314,14 @@ static DWORD addr;
 static Info info;
 static void source(DWORD tmu,DWORD address,DWORD levels,const Info *texture)
 {
+    if(g.selected && !tmu && levels==3 && addr==address &&
+       info.fmt==texture->fmt && info.large==texture->large &&
+       info.smallLod==texture->smallLod && info.aspect==texture->aspect)return;
     g.selected=NULL;addr=address;info=*texture;g.source=!tmu && levels==3;
 }
 /* SST-1 encodes reciprocal W as a leading-zero count and inverted 12-bit
    significand. The mantissa is rounded toward the farther code. */
-static DWORD wCode(float q)
+static __forceinline DWORD wCode(float q)
 {
     DWORD f;
     memcpy(&f,&q,4);
@@ -309,7 +331,7 @@ static DWORD wCode(float q)
     return f>0xffff ? 0xffff : f;
 }
 
-static unsigned fogAmount(DWORD code)
+static __forceinline unsigned fogAmount(DWORD code)
 {
     unsigned idx=code>>10;
     int lo=g.fog[idx];
@@ -330,11 +352,19 @@ static void options(void)
     base=strrchr(file,'\\');
     if(!base || base-file+1+sizeof("NFS2CIF.INI")>sizeof(file))return;
     lstrcpyA(base+1,"NFS2CIF.INI");
+#ifdef CIF_COALESCE
+    g.allowGroup=GetPrivateProfileIntA("Rendering","GroupBatches",0,file)==1;
+#endif
+    g.blit=GetPrivateProfileIntA("Rendering","BlitPresent",1,file)==1;
+    if(g.blit)CIF_SetBlitPresent(g.dev,1);
+    g.vqMin=GetPrivateProfileIntA("Rendering","VQMinSize",64,file)==128 ? 128 : 64;
     g.glideSkyFog=GetPrivateProfileIntA("Rendering","GlideSkyFog",0,file)==1;
     if(GetPrivateProfileIntA("Rendering","Profile",0,file)==1)startMeter(file);
     if(GetPrivateProfileIntA("Rendering","UseVQ",0,file)==1){
         lstrcpyA(base+1,"NFS2.VQP");
         loadPack(file);
+        /* Keep palette selection in submission order for VQ textures. */
+        if(pack.count)g.allowGroup=0;
     }
 }
 
@@ -416,6 +446,19 @@ static void emit(CIF_Vertex *p,unsigned count)
         if(flags&CIF_MAP_4444)flags|=CIF_TEX_ALPHA;
         else if(g.images[m->id-1].hasKey && (g.masked || (info.fmt==11 && g.alphaTest==4)))flags|=CIF_MASKED;
     }
+    /* Common opaque world triangles need only visibility in vertex alpha.
+       Keep fractional alpha, cutouts and clipped polygons on the full path. */
+    if(count==3 && g.fogMode==2 && g.canFog && m && blend==CIF_ALPHA &&
+       !(flags&(CIF_MASKED|CIF_TEX_ALPHA)) && !(m->vq && m->vq->masked) &&
+       p[0].a==255.f && p[1].a==255.f && p[2].a==255.f){
+        blend=CIF_OPAQUE;
+        flags|=CIF_FOG;
+        for(i=0;i<3;i++){
+            float q=p[i].w;
+            p[i].a=q>=1.f ? 255.f : (float)(255-(int)fogAmount(wCode(q)));
+        }
+        goto depthState;
+    }
     /* Screen-aligned 1555 glyphs at the near plane have fractional alpha
        after filtering. A binary mask erases the antialiased edges. Keep
        the depth-tested cutout path for world geometry and keyed indices. */
@@ -459,7 +502,7 @@ static void emit(CIF_Vertex *p,unsigned count)
                The near-table residue can darken it by a complete step. */
             unsigned f=v->w>=1.0f ? 0 : fogAmount(wCode(v->w));
             if(flags&CIF_FOG)v->a=(float)(255-f);
-            else {
+            else if(f){
                 float amount=(float)f*(1.0f/255);
                 v->r+=(((g.fogColor>>16)&255)-v->r)*amount;
                 v->g+=(((g.fogColor>>8)&255)-v->g)*amount;
@@ -467,6 +510,7 @@ static void emit(CIF_Vertex *p,unsigned count)
             }
         }
     }
+depthState:
     if(g.mode && (g.cmp!=7 || g.write)) {
         flags|=CIF_DEPTH;
         if(g.write)flags|=CIF_WRITE_DEPTH;
@@ -560,6 +604,14 @@ static void triangle(const float *a,const float *b,const float *c)
 {
     CIF_Vertex *p;
     if(g.clip[0]>=g.clip[2] || g.clip[1]>=g.clip[3])return;
+    if(g.mirror){
+        DWORD x=0x49400000UL+(486<<4),y=0x49400000UL+(40<<4);
+        ++g.mirrorTriangles;
+        if((coordinate(a)<x && coordinate(b)<x && coordinate(c)<x) ||
+           (coordinate(a)>x+2400 && coordinate(b)>x+2400 && coordinate(c)>x+2400) ||
+           (coordinate(a+1)<y && coordinate(b+1)<y && coordinate(c+1)<y) ||
+           (coordinate(a+1)>y+1120 && coordinate(b+1)>y+1120 && coordinate(c+1)>y+1120))return;
+    }
     if(sameBin(a,b,c) || sameBin(a+1,b+1,c+1)){
         g.empty++;return;
     }
@@ -735,8 +787,9 @@ static DWORD dispatch(DWORD id,DWORD *a)
     case ID_grChromakeyValue:g.selected=NULL;g.key=a[0]&0xffffff;break;
     case ID_grChromakeyMode:g.selected=NULL;g.masked=a[0];break;
     case ID_grClipWindow:
+        g.mirror=a[0]==486 && a[1]==40 && a[2]==636 && a[3]==110;
         if(meter.rows){
-            if(a[0]==486 && a[1]==40 && a[2]==636)meter.phase=2;
+            if(g.mirror)meter.phase=2;
             else if(!meter.phase)meter.phase=1;
         }
         for(i=0;i<4;i++)g.clip[i]=min(a[i],(i&1)?480UL:640UL);break;
@@ -746,6 +799,17 @@ static DWORD dispatch(DWORD id,DWORD *a)
     case ID_grDrawTriangle:
         triangle((float*)a[0],(float*)a[1],(float*)a[2]);break;
     case ID_grDrawLine:case ID_grDrawPoint:
+        if(id==ID_grDrawLine){
+            const float *l=(const float*)a[0],*r=(const float*)a[1];
+            /* Reject minimap segments fully beyond one edge, allowing
+               half a pixel for the quad built below. */
+            if((l[0]<786431.5f+g.clip[0] && r[0]<786431.5f+g.clip[0]) ||
+               (l[0]>786432.5f+g.clip[2] && r[0]>786432.5f+g.clip[2]) ||
+               (l[1]<786431.5f+g.clip[1] && r[1]<786431.5f+g.clip[1]) ||
+               (l[1]>786432.5f+g.clip[3] && r[1]>786432.5f+g.clip[3])){
+                ++g.linesSkipped;break;
+            }
+        }
         unpack(p,(float*)a[0]);
         if(id==ID_grDrawPoint)p[1]=p[0];else unpack(p+1,(float*)a[1]);
         if(id==ID_grDrawPoint)p[1].x++;
@@ -765,6 +829,7 @@ static DWORD dispatch(DWORD id,DWORD *a)
         if(!(meter.rows?measuredSwap():submitPass(CIF_FLIP,NULL,NULL)))
             logmsg("NFS CIF submission failed");
         if(g.dropped)logmsg("NFS CIF dropped primitives");
+        g.mirrorTriangles=g.linesSkipped=g.passCount=g.clearCount=g.frameVertices=g.frameBatches=0;
         g.selected=NULL;g.dropped=g.b=g.n=0;g.frame++;break;
     case ID_grLfbLock:return lockBuffer(a);
     case ID_grLfbUnlock:return unlockBuffer(a);

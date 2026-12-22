@@ -29,6 +29,9 @@ the DLL. Edit the file before starting the game.
 GlideSkyFog=0
 Profile=0
 UseVQ=0
+BlitPresent=1
+GroupBatches=0
+VQMinSize=64
 ```
 
 | Setting | Effect when set to 1 |
@@ -36,6 +39,15 @@ UseVQ=0
 | `GlideSkyFog` | Brightens the sky to approximate the 3dfx version. The default retains more cloud contrast. |
 | `UseVQ` | Enables the optional texture pack. |
 | `Profile` | Saves frame timings to a new `NCFnnn.CSV` in the game folder when you quit normally. |
+| `BlitPresent` | Copies each completed frame to the display. Set to 0 to use page flipping if copying is slower or causes tearing. |
+| `GroupBatches` | Combines compatible draws across non-overlapping geometry when VQ is off. This reduces driver calls but adds CPU work. |
+
+With `Profile=1`, run `python tools/profile_report.py NCF000.CSV` on a
+modern PC to compare frame times by scene. The CSV records CPU time in
+microseconds, including any wait for the driver. A long clear can include
+a wait for the previous frame. The counters for uploads, cache hits and
+misses are cumulative. Detailed driver timings and grouping require a
+CIFCore build with `CIF_HAS_PASS_PROFILE` and `CIF_COALESCE`.
 
 ## Optional texture compression
 
@@ -50,7 +62,7 @@ or newer and creates or replaces `NFS2.VQP` in the current folder.
 If you converted on another machine, copy that pack beside `GLIDE2X.DLL`.
 
 Set `UseVQ=1` under `[Rendering]` in `NFS2CIF.INI` and restart the game.
-Set `UseVQ=0` to disable compression.
+Set `VQMinSize=128` to skip 64×64 maps, or `UseVQ=0` to disable compression.
 
 Run the converter again if you have an older pack. It now includes eligible
 track textures with transparent cutouts as well as opaque ones. Use the DLL

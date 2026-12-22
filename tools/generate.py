@@ -23,6 +23,11 @@ for symbol in symbols:
         native += [sig+" {", "triangle((const float*)a0,(const float*)a1,(const float*)a2);", "}"]
     elif name == "grTexSource":
         native += [sig+" {", "source(a0,a1,a2,(const Info*)a3);", "}"]
+    elif name == "grAlphaBlendFunction":
+        native += [sig+" { g.blend=a1==4?CIF_ALPHA_ADD:CIF_ALPHA; }"]
+    elif name == "grTexClampMode":
+        native += [sig+" {", "DWORD next=(a1?CIF_CLAMP_S:0)|(a2?CIF_CLAMP_T:0);",
+                   "if(g.clamp!=next){g.clamp=next;g.selected=NULL;}","}"]
     else:
         native += [sig+" {", "DWORD a[8];"]
         native += [f"a[{j}] = a{j};" for j in range(n)]

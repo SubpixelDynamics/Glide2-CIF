@@ -23,4 +23,8 @@ with tempfile.TemporaryDirectory() as folder:
         result = subprocess.run(command + ["--check"], capture_output=True, text=True)
         if (result.returncode == 0) != valid or (valid and '"fps": 50.0' not in result.stdout):
             raise SystemExit(f"Unexpected profile result: {result}")
+    path.write_text(HEADER + COLUMNS.rstrip() + ",draw_us,merged_batches\n" +
+                    "".join(row + ",2050,31\n" for row in ROWS.splitlines()), encoding="ascii")
+    result = subprocess.run(command + ["--check"], capture_output=True, text=True, check=True)
+    assert '"mean_draw_us": 2050' in result.stdout and '"mean_merged_batches": 31' in result.stdout
 print("PASS: profile timing, cap, row count, continuity and rear-view checks")

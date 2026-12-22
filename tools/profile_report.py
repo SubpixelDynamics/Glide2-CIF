@@ -44,6 +44,18 @@ def summary(path):
             "max_resident_bytes": max(r["used"] for r in clean),
             "max_resident_ci8": max(r["ci8"] for r in clean)
         }
+        if "passes" in clean[0]:
+            single = [r for r in clean if r["passes"] == 1]
+            if single:
+                # Includes the game, Glide calls and any OS scheduling delay.
+                out[name]["mean_outside_submit_ms"] = round(
+                    sum(r["period_us"] - r["submit_us"] for r in single) / len(single) / 1000, 3)
+        for field in ("prepare_us", "clear_us", "lock_us", "setup_us", "draw_us",
+                      "end_us", "present_us", "texture_switches", "state_calls",
+                      "draw_calls", "merged_batches", "passes", "color_clears",
+                      "mirror_triangles", "lines_skipped"):
+            if field in clean[0]:
+                out[name]["mean_" + field] = round(sum(r[field] for r in clean)/len(clean), 2)
     return out
 
 if __name__ == "__main__":

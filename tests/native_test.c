@@ -27,6 +27,10 @@ CIF_Device *CIF_Open(void *w,unsigned x,unsigned y,CIF_Log l)
 void CIF_Close(CIF_Device *d){assert(d==(CIF_Device*)1);}
 const CIF_Stats *CIF_GetStats(const CIF_Device *d){return NULL;}
 const CIF_IndexedStats *CIF_GetIndexedStats(const CIF_Device *d){return NULL;}
+void CIF_SetBlitPresent(CIF_Device *d,int enable){assert(d && enable);}
+#ifdef CIF_HAS_PASS_PROFILE
+void CIF_SetPassProfile(CIF_Device *d,CIF_PassProfile *record){assert(d && record);}
+#endif
 void CIF_SetDither(CIF_Device *d,int enable){assert(d && enable<=0);}
 int CIF_SetFogColor(CIF_Device *d,unsigned rgb){return d!=NULL;}
 int CIF_SetGammaCurve(CIF_Device *d,const unsigned char *curve)
