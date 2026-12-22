@@ -15,7 +15,7 @@
 typedef struct { DWORD smallLod,large,aspect,fmt; void *data; } Info;
 typedef struct {
     DWORD addr,fmt,side,stamp,pal,key,frame;
-    DWORD validated, sampler, capacity,hasKey,zeroKey;
+    DWORD compact,nextColor,variant, validated, sampler, capacity,hasKey,zeroKey;
     CIF_IndexedTexture map;
 } Image;
 typedef struct { DWORD id,colors[256]; } Palette;
@@ -27,6 +27,10 @@ static struct {
     DWORD clamp, alphaTest, alphaRef, epoch, hits, misses, unchanged;
     DWORD paletteNext, paletteHits, mapBytes;
     Palette palettes[16];
+    /* Packed 1555 tiles can share a CI8 palette until submission. */
+    BYTE indexOf[32768];
+    WORD colors[256];
+    unsigned usedColors, firstTile;
     DWORD n,b,dropped,unsupported,empty;
     DWORD fogColor,fogMode,cull,dither,alphaCombine,gamma,canFog;
     unsigned glideSkyFog,skyCount;
@@ -41,9 +45,59 @@ static struct {
     CIF_Batch batches[BMAX];
 } g;
 
+/* Freeze the palette before any tile in this group can reach CIFCore.
+   Each map owns its snapshot. CIFCore shares identical driver palettes. */
+static void finishTiles(void)
+{
+    unsigned pal[256],i;
+    if(!g.firstTile)return;
+    ZeroMemory(pal,sizeof(pal));
+    for(i=1;i<=g.usedColors;i++){
+        WORD v=g.colors[i];
+        pal[i]=(((v>>10)&31)*255/31<<16)|(((v>>5)&31)*255/31<<8)|((v&31)*255/31);
+        g.indexOf[v]=0;
+    }
+    while(g.firstTile){
+        Image *s=&g.images[g.firstTile-1];
+        memcpy((void*)s->map.colors,pal,sizeof(pal));
+        g.firstTile=s->nextColor;
+    }
+    g.usedColors=0;
+}
+
+/* Convert the actual Glide upload, after the game has tiled or recoloured
+   the image. A 32x32 allocation holds 1024 indices plus the palette.
+   Reserve index 0 for a transparent texel. Never quantize HUD colours. */
+static void compactTile(Image *s,WORD *pixels,unsigned count)
+{
+    unsigned i,previous=g.usedColors;
+    BYTE *out=(BYTE*)pixels;
+    for(i=0;i<count;i++){
+        WORD v=pixels[i]&32767;
+        if(!pixels[i] || g.indexOf[v])continue;
+        if(g.usedColors==255){
+            while(g.usedColors>previous)g.indexOf[g.colors[g.usedColors--]]=0;
+            if(previous){
+                finishTiles();
+                compactTile(s,pixels,count);
+            }
+            return;
+        }
+        g.indexOf[v]=(BYTE)++g.usedColors;
+        g.colors[g.usedColors]=v;
+    }
+    for(i=0;i<count;i++)out[i]=pixels[i] ? g.indexOf[pixels[i]&32767] : 0;
+    s->map.indices=out;
+    s->map.colors=(unsigned*)(out+count);
+    s->nextColor=g.firstTile;
+    g.firstTile=s->map.base.id;
+    s->compact=1;
+}
+
 static int submitPass(unsigned flags,WORD *pixels,int *fmt)
 {
     int ok;
+    finishTiles();
     if(!g.dev || g.locked)return 0;
     if(!g.b && !g.pending && !flags)return 1;
     ok=CIF_SubmitBatches(g.dev,g.clear,NULL,g.batches,g.b,pixels,fmt,
@@ -147,7 +201,8 @@ static void indexed(Image *slot,WORD *storage,DWORD start,DWORD count,DWORD key)
 }
 
 /* Pin each version through its swap, even when the game reuses a TMU address. */
-static CIF_Texture *resolve(DWORD addr,const Info *info)
+enum { TEX_NORMAL, TEX_ALPHA_ONLY, TEX_SCREEN };
+static CIF_Texture *resolveMap(DWORD addr,const Info *info,DWORD variant)
 {
     DWORD size=bytes(info->smallLod,info->large,info->aspect,info->fmt);
     DWORD i,side,stamp=0,pal=info->fmt==5?g.pal:0;
@@ -161,13 +216,13 @@ static CIF_Texture *resolve(DWORD addr,const Info *info)
     count=side*side;
     if(info->fmt==10 && !g.masked)sampler|=CIF_MAP_565;
     else if(info->fmt==12)sampler|=CIF_MAP_4444;
-    else if(info->fmt==5 && side>=CIF_INDEX_MIN)sampler|=CIF_MAP_CI8;
+    else if(info->fmt==5 && (side>=CIF_INDEX_MIN || (pack.count && side>=16)))sampler|=CIF_MAP_CI8;
     else sampler|=CIF_MAP_1555;
     for(i=0;i<CIF_MAX_TEXTURES;i++) {
         Image *s=&g.images[(hash+i)%CIF_MAX_TEXTURES];
         if(!s->map.base.id){if(!slot)slot=s;break;}
         if(s->frame!=g.frame && (!old || s->frame<old->frame))old=s;
-        if(s->addr==addr && s->side==side && s->fmt==info->fmt &&
+        if(s->variant==variant && s->addr==addr && s->side==side && s->fmt==info->fmt &&
            s->sampler==sampler && s->pal==pal && s->key==key) {
             if(s->validated!=g.epoch && !stamp)stamp=rangeStamp(addr,size);
             if(s->validated==g.epoch || s->stamp==stamp) {
@@ -221,8 +276,19 @@ static CIF_Texture *resolve(DWORD addr,const Info *info)
     slot->stamp=stamp;slot->pal=pal;slot->key=key;slot->frame=g.frame;
     slot->map.base.id=(unsigned)(slot-g.images)+1;slot->map.base.revision=++g.revision;
     slot->map.base.width=slot->map.base.height=side;slot->map.base.texels=pixels;
-    slot->map.base.vq=info->fmt==11 && !slot->hasKey ? lookupVQ(pixels,side) : NULL;
+    slot->variant=variant;
+    slot->map.base.vq=variant!=TEX_ALPHA_ONLY && info->fmt==11 && (!slot->hasKey || slot->zeroKey)
+        ? lookupVQ(pixels,side,slot->hasKey) : NULL;
+    slot->compact=0;
+    if(variant==TEX_SCREEN && !g.masked &&
+       !slot->map.base.vq && !slot->hasKey)
+        compactTile(slot,pixels,count);
     return &slot->map.base;
+}
+
+static CIF_Texture *resolve(DWORD addr,const Info *info)
+{
+    return resolveMap(addr,info,TEX_NORMAL);
 }
 
 static DWORD addr;
@@ -333,10 +399,19 @@ static void emit(CIF_Vertex *p,unsigned count)
     CIF_Texture *m=NULL;
     if(count<3)return;
     if(g.textured) {
-        if(g.source && !g.selected)g.selected=resolve(addr,&info);
+        /* Keep perspective surfaces in their original format when VQ is
+           unavailable. Indexed filtering differs on receding geometry. */
+        unsigned variant=TEX_NORMAL;
+        if(pack.count && info.fmt==11 && info.large<=3 && p[0].w==1.f){
+            for(i=1;i<count && p[i].w==1.f;i++){}
+            if(i==count)variant=TEX_SCREEN;
+        }
+        if(g.source && (!g.selected || g.images[g.selected->id-1].variant!=variant))
+            g.selected=variant==TEX_NORMAL ? resolve(addr,&info) : resolveMap(addr,&info,variant);
         m=g.selected;
         if(!m){g.dropped++;return;}
         flags=CIF_MODULATE|CIF_PERSPECTIVE|g.images[m->id-1].sampler;
+        if(g.images[m->id-1].compact)flags=(flags&~CIF_MAP_1555)|CIF_MAP_CI8;
         if(g.filter)flags|=CIF_LINEAR;
         if(flags&CIF_MAP_4444)flags|=CIF_TEX_ALPHA;
         else if(g.images[m->id-1].hasKey && (g.masked || (info.fmt==11 && g.alphaTest==4)))flags|=CIF_MASKED;
@@ -348,6 +423,15 @@ static void emit(CIF_Vertex *p,unsigned count)
        (flags&(CIF_MAP_1555|CIF_MASKED))==(CIF_MAP_1555|CIF_MASKED)){
         for(i=0;i<count && p[i].w==1.f && p[i].a==255.f;i++){}
         if(i==count)flags=(flags&~CIF_MASKED)|CIF_TEX_ALPHA;
+    }
+    /* VQ has a colour key, not a filtered alpha channel. A second version
+       keeps queued cutouts intact if a later draw needs the original alpha. */
+    if(m && m->vq && m->vq->masked){
+        if(flags&CIF_MASKED)flags|=CIF_ZERO_KEY;
+        else {
+            m=resolveMap(addr,&info,TEX_ALPHA_ONLY);
+            if(!m){g.dropped++;return;}
+        }
     }
     if(blend==CIF_ALPHA && !(flags&CIF_TEX_ALPHA)){
         for(i=0;i<count && p[i].a>=255.0f;i++){}

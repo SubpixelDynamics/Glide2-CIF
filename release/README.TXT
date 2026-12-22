@@ -32,6 +32,9 @@ You can also drag an extracted game folder onto NFS2VQ.exe.
 
 The converter creates or replaces NFS2.VQP in the current folder.
 Keep this file beside GLIDE2X.DLL and set UseVQ=1 in NFS2CIF.INI.
+Rebuild older packs to include eligible transparent track textures.
+With a pack loaded, the DLL also uses shared palettes for suitable car,
+HUD and menu textures. No separate conversion is needed for these.
 
 Profile=0 disables frame timing. Set it to 1 to save up to 32,768
 frames when you quit normally. The game folder receives the next

@@ -22,7 +22,7 @@ static int channel(u16 x, int shift, int mask)
     return ((x >> shift) & mask) * 255 / mask;
 }
 
-static int encode(FILE *out, unsigned n, const u16 *pixels)
+static int encode(FILE *out, unsigned n, const u16 *pixels, bool masked)
 {
     static u16 blocks[16384][4], cb[256][4];
     static u8 indices[16384];
@@ -40,18 +40,19 @@ static int encode(FILE *out, unsigned n, const u16 *pixels)
         u16 *block=blocks[count++];
         for (unsigned j=0; j<4; ++j) {
             u16 v=pixels[(y+j/2)*n+x+j%2];
-            block[j]=(u16)(((v&0x7fe0)<<1)|((v>>4)&32)|(v&31));
+            block[j]=!v ? 0 : (u16)(((v&0x7fe0)<<1)|((v>>4)&32)|(v&31));
         }
         set.Add(block);
     }
     u32 num=set.Collect(distinct);
     qsort(distinct,num,sizeof(FBlock),UVQ_BlockCompare);
-    UVQ_TrainCodebook(distinct,num,cb,0);
+    UVQ_TrainCodebook(distinct,num,cb,masked);
     unsigned error=0, outliers=0;
     for (i=0; i<count; ++i) {
-        indices[i]=(u8)UVQ_NearestCode(blocks[i],cb,0);
+        indices[i]=(u8)UVQ_NearestCode(blocks[i],cb,masked);
         for (unsigned j=0; j<4; ++j) {
             u16 x=blocks[i][j], y=cb[indices[i]][j];
+            if (masked && (!x)!=(!y)) return 0;
             int dr=abs(channel(x,11,31)-channel(y,11,31));
             int dg=abs(channel(x,5,63)-channel(y,5,63));
             int db=abs(channel(x,0,31)-channel(y,0,31));
@@ -61,7 +62,7 @@ static int encode(FILE *out, unsigned n, const u16 *pixels)
     }
     /* Reject mean channel error over 3 or more than 1% outlier pixels. */
     if (error>9*n*n || outliers*100>n*n) return 0;
-    u32 header[]={a,b,2068+count,0x76717431u,n,n,0x8001,0};
+    u32 header[]={a,b,2068+count,0x76717431u,n,n,masked ? 0x18001u : 0x8001u,0};
     if (fwrite(header,sizeof(header),1,out)!=1 || fwrite(cb,sizeof(cb),1,out)!=1 ||
         fwrite(indices,1,count,out)!=count) return -1;
     return 1;
@@ -152,14 +153,18 @@ static void convert(const std::string &path, FILE *out, Maps &seen, unsigned &to
         offset+=16;
         if (2*n*n>data.size()-offset) throw std::runtime_error("Incomplete texture");
         std::vector<u16> pixels;
+        bool masked=false,black=false;
         pixels.reserve(n*n);
         for (unsigned j=0; j<n*n; ++j) {
             unsigned v=word(data,offset+j*2);
-            if (v==0x07c0) break; // Leave keyed textures on the original path.
-            pixels.push_back(u16(0x8000 | ((v&0xffc0)>>1) | (v&31)));
+            u16 color=u16(0x8000 | ((v&0xffc0)>>1) | (v&31));
+            if (v==0x07c0) { masked=true; color=0; }
+            if (color==0x8000) black=true;
+            pixels.push_back(color);
         }
-        if (pixels.size()!=n*n || !seen.insert(pixels).second) continue;
-        int result=encode(out,n,&pixels[0]);
+        // CIF uses zero for transparent VQ texels. Preserve opaque black on fallback.
+        if ((masked && black) || !seen.insert(pixels).second) continue;
+        int result=encode(out,n,&pixels[0],masked);
         if (result<0) throw std::runtime_error("Could not encode or write texture");
         total+=result;
         if (total>1024 || ftell(out)>16777216)
@@ -312,7 +317,7 @@ static int run(int argc, char **argv)
             printf("Reading %s\n",files[j].c_str());
             convert(files[j],out,seen,total);
         }
-        if (!total) throw std::runtime_error("No eligible opaque SE textures. Check that you have the Special Edition tracks.");
+        if (!total) throw std::runtime_error("No eligible SE textures. Check that you have the Special Edition tracks.");
         if (fseek(out,8,SEEK_SET) || fwrite(&total,4,1,out)!=1)
             throw std::runtime_error("Could not write texture count");
         int status=fclose(out);

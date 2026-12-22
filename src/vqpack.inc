@@ -35,7 +35,7 @@ static int parsePack(DWORD size)
         p+=12;left-=12;
         if(len>left || !CIF_ParseVQT(&e->image,p,len) ||
            e->image.width!=e->image.height || e->image.width<64 ||
-           e->image.width>256 || e->image.levels!=1 || e->image.masked)return 0;
+           e->image.width>256 || e->image.levels!=1)return 0;
         p+=len;left-=len;
     }
     return !left;
@@ -56,9 +56,9 @@ static void loadPack(const char *file)
     if(!ok){freePack();logmsg("Invalid NFS2.VQP or insufficient memory");}
 }
 
-/* TMU addresses are reused. Fingerprint the opaque Glide 1555 words only
+/* TMU addresses are reused. Fingerprint the Glide 1555 words only
    on cache misses, using the same unsigned arithmetic as the converter. */
-static const CIF_VQ *lookupVQ(const WORD *pixels,DWORD side)
+static const CIF_VQ *lookupVQ(const WORD *pixels,DWORD side,int masked)
 {
     DWORD i,a=2166136261UL,b=5381;
     if(!pack.count || side<64)return NULL;
@@ -68,7 +68,7 @@ static const CIF_VQ *lookupVQ(const WORD *pixels,DWORD side)
     }
     for(i=0;i<pack.count;i++){
         VQEntry *e=pack.entries+i;
-        if(e->first==a && e->second==b && e->image.width==side)return &e->image;
+        if(e->first==a && e->second==b && e->image.width==side && !!e->image.masked==!!masked)return &e->image;
     }
     return NULL;
 }

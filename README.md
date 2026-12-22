@@ -52,9 +52,17 @@ If you converted on another machine, copy that pack beside `GLIDE2X.DLL`.
 Set `UseVQ=1` under `[Rendering]` in `NFS2CIF.INI` and restart the game.
 Set `UseVQ=0` to disable compression.
 
-VQ reduces texture memory use on matching opaque track textures. It can
-soften detail and reduce frame rates in 86Box. The game uses the original
-textures when the pack is missing or a texture has no match.
+Run the converter again if you have an older pack. It now includes eligible
+track textures with transparent cutouts as well as opaque ones. Use the DLL
+and converter from the same release.
+
+With a pack loaded, the DLL also uses shared 8-bit palettes (CI8) for
+suitable car, HUD and menu textures as the game draws them. You don't need
+to convert those archives separately. Textures that need smooth transparency
+keep their original alpha channel.
+
+These options save texture memory. Filtering and fine detail can look
+different, and frame rates can drop in 86Box.
 
 ## Compatibility
 

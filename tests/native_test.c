@@ -72,13 +72,77 @@ static void checkPack(void)
     first=resolve(0,&map);
     assert(first && first->vq && first->vq->codebook[0]==65535);
     assert(first->vq->indices[0][1023]==0);
+    assert(!lookupVQ(white,64,1));
     white[2048]=0x8000;
     grTexDownloadMipMap(0,0,3,(DWORD)&map);
     second=resolve(0,&map);
     assert(second && !second->vq && first!=second && first->vq);
     closeDevice();
     assert(!pack.entries && !pack.data && !pack.count);
-    puts("PASS: offline VQ lookup, address reuse, truncated pack and cleanup");
+    white[2048]=0;
+    header[3]=2166136261UL;header[4]=5381;header[9]=0x18001;
+    {
+        unsigned j;
+        for(j=0;j<4096;j++){
+            header[3]=(header[3]^white[j])*16777619UL;
+            header[4]=header[4]*33+white[j];
+        }
+    }
+    pack.data=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,size);
+    assert(pack.data);
+    memcpy(pack.data,header,sizeof(header));
+    assert(parsePack(size));
+    g.frame=1;
+    grTexDownloadMipMap(0,0,3,(DWORD)&map);
+    first=resolve(0,&map);
+    second=resolveMap(0,&map,TEX_ALPHA_ONLY);
+    assert(first && first->vq && first->vq->masked && second && !second->vq);
+    assert(first!=second && resolve(0,&map)==first && second->texels[2048]==0);
+    closeDevice();
+    puts("PASS: masked and opaque VQ, alpha fallback, address reuse and cleanup");
+}
+
+static void checkTiles(void)
+{
+    WORD red[1024],green[1024],rich[1024];
+    Image *a=&g.images[0],*b=&g.images[1],*c=&g.images[2];
+    unsigned i;
+    a->map.base.id=1;b->map.base.id=2;c->map.base.id=3;
+    for(i=0;i<1024;i++){
+        red[i]=0xfc00;green[i]=0x83e0;rich[i]=(WORD)(0x8000+i);
+    }
+    red[0]=0;
+    compactTile(a,red,1024);
+    compactTile(b,green,1024);
+    compactTile(c,rich,1024);
+    assert(!c->compact && !g.usedColors && !g.firstTile);
+    for(i=0;i<1024;i++)assert(rich[i]==0x8000+i);
+    assert(a->compact && b->compact && !memcmp(a->map.colors,b->map.colors,1024));
+    assert(!a->map.indices[0] && a->map.colors[a->map.indices[1]]==0xff0000);
+    assert(b->map.colors[b->map.indices[0]]==0x00ff00);
+    closeDevice();
+    {
+        Info map={3,3,3,11,red};
+        CIF_Vertex quad[3];
+        memset(red,255,sizeof(red));
+        ZeroMemory(quad,sizeof(quad));
+        g.frame=1;g.textured=1;pack.count=1;
+        grTexDownloadMipMap(0,0,3,(DWORD)&map);
+        source(0,0,3,&map);
+        for(i=0;i<3;i++)quad[i].w=1.f;
+        emit(quad,3);
+        quad[2].w=.5f;
+        emit(quad,3);
+        quad[2].w=1.f;
+        emit(quad,3);
+        finishTiles();
+        assert(g.b==3 && (g.batches[0].flags&CIF_MAP_CI8));
+        assert(g.batches[0].texture==g.batches[2].texture);
+        assert((g.batches[1].flags&CIF_MAP_1555) && g.batches[1].texture->texels[0]==65535);
+        assert(g.batches[0].texture!=g.batches[1].texture);
+        closeDevice();
+    }
+    puts("PASS: shared CI8 palette, high-colour fallback and perspective isolation");
 }
 
 int main(void)
@@ -101,6 +165,7 @@ int main(void)
     FreeLibrary(lib);
 #endif
     checkPack();
+    checkTiles();
     assert(bytes(7,7,3,5)==8 && bytes(0,0,3,11)==131072);
     assert(convert(11,0xffff,0xffffffff)==0xffff);
     assert(convert(12,0xff00,0xffffffff)==0xfc00);

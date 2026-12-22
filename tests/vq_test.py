@@ -23,6 +23,23 @@ with tempfile.TemporaryDirectory() as folder:
     assert len(data) == 3116
     assert struct.unpack_from("<8s4I", data) == (b"NFS2VQ01", 1, 3445804485, 1487602949, 3092)
     assert data[24:28] == b"1tqv" and data[44:52] == b"\xff"*8
+    # Every 2x2 block contains one keyed pixel. Verify the actual codebook
+    # entries referenced by the index stream, including the transparent lane.
+    masked = root / "cutout.qfs"
+    mask = bytearray(stream)
+    raw = bytearray(payload)
+    for y in range(0, 64, 2):
+        for x in range(0, 64, 2):
+            struct.pack_into("<H", raw, 40 + (64*y+x)*2, 0x07C0)
+    for i in range(0, len(raw), 112):
+        offset = 6 + i + i//112
+        mask[offset:offset+112] = raw[i:i+112]
+    masked.write_bytes(mask + b"\xfc")
+    subprocess.run([exe, masked], cwd=root, check=True)
+    cutout = dest.read_bytes()
+    assert len(cutout) == 3116 and struct.unpack_from("<I", cutout, 36)[0] == 0x18001
+    for code in set(cutout[2092:]):
+        assert struct.unpack_from("<4H", cutout, 44 + 8*code) == (0, 65535, 65535, 65535)
     tracks = root / "GAMEDATA/TRACKS/SE"
     tracks.mkdir(parents=True)
     (tracks / "TR000.QFS").write_bytes(qfs.read_bytes())
