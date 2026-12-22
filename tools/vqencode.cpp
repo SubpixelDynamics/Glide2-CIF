@@ -178,29 +178,77 @@ static bool byName(const std::string &a,const std::string &b)
     return _stricmp(a.c_str(),b.c_str())<0;
 }
 
-static void addInput(Paths &files, std::string path)
+// The CD also contains TRACKS\PC (software textures) and CARMODEL\PC\TREX.QFS.
+static bool trackName(const char *name)
 {
-    if (!directory(path)) {
-        files.push_back(path);
-        return;
-    }
-    if (path[path.size()-1]!='\\' && path[path.size()-1]!='/') path+="\\";
-    if (directory(path+"GAMEDATA\\TRACKS\\SE")) path+="GAMEDATA\\TRACKS\\SE\\";
-    size_t start=files.size();
-    WIN32_FIND_DATAA info;
-    HANDLE h=FindFirstFileA((path+"TR*.QFS").c_str(),&info);
-    if (h!=INVALID_HANDLE_VALUE) {
+    const char *ext=strrchr(name,'.');
+    return ext && !_stricmp(ext,".QFS") && !_strnicmp(name,"TR",2)
+        && name[2]>='0' && name[2]<='9';
+}
+
+struct Search {
+    Paths files;
+    unsigned software, skipped;
+    Search(): software(0), skipped(0) {}
+
+    void scan(std::string path, unsigned depth=0)
+    {
+        if (path[path.size()-1]!='\\' && path[path.size()-1]!='/') path+="\\";
+        if (depth>32 || path.size()+1>=MAX_PATH) { ++skipped; return; }
+        std::replace(path.begin(),path.end(),'/','\\');
+        bool pc=path.size()>=10 && !_stricmp(path.c_str()+path.size()-10,"TRACKS\\PC\\");
+        WIN32_FIND_DATAA info;
+        HANDLE h=FindFirstFileA((path+"*").c_str(),&info);
+        if (h==INVALID_HANDLE_VALUE) {
+            if (GetLastError()!=ERROR_FILE_NOT_FOUND) ++skipped;
+            return;
+        }
+        Paths dirs;
         do {
-            if (!(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY))
-                files.push_back(path+info.cFileName);
+            const char *name=info.cFileName;
+            if (!strcmp(name,".") || !strcmp(name,"..")) continue;
+            if (info.dwFileAttributes & 0x400) continue; // reparse point
+            if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                dirs.push_back(path+name);
+            else if (trackName(name)) {
+                if (pc) ++software;
+                else files.push_back(path+name);
+            }
         } while (FindNextFileA(h,&info));
         DWORD error=GetLastError();
         FindClose(h);
-        if (error!=ERROR_NO_MORE_FILES) throw std::runtime_error("Cannot list track archives");
+        if (error!=ERROR_NO_MORE_FILES) throw std::runtime_error("Cannot finish directory search");
+        for (size_t i=0; i<dirs.size(); ++i) scan(dirs[i],depth+1);
     }
-    if (start==files.size()) throw std::runtime_error("No TR*.QFS files found");
-    std::sort(files.begin()+start,files.end(),byName);
-}
+
+    void folder(const char *path)
+    {
+        printf("Searching %s and its subfolders...\n",path);
+        size_t start=files.size();
+        scan(path);
+        if (files.size()>start) std::sort(files.begin()+start,files.end(),byName);
+    }
+
+    void automatic()
+    {
+        char cwd[MAX_PATH];
+        DWORD n=GetCurrentDirectoryA(sizeof(cwd),cwd);
+        if (!n || n>=sizeof(cwd)) throw std::runtime_error("Cannot read current folder");
+        if (n>3) folder(cwd);
+        else puts("Skipping drive root. Pass the drive explicitly to search it.");
+        if (!files.empty()) return;
+        puts("Checking CD drives...");
+        DWORD drives=GetLogicalDrives();
+        char root[]="A:\\";
+        for (int i=0; i<26; ++i) {
+            root[0]=char('A'+i);
+            if ((drives & (1UL<<i)) && GetDriveTypeA(root)==DRIVE_CDROM && directory(root)) {
+                folder(root);
+                if (!files.empty()) return;
+            }
+        }
+    }
+};
 
 // Win98 lacks MoveFileEx. Keep the previous pack recoverable until the
 // complete temporary file is in place. Never overwrite an existing backup.
@@ -218,19 +266,40 @@ static void install(const char *tmp)
     if (previous && !DeleteFileA(backup)) puts("Previous pack retained as NFS2.BAK");
 }
 
-int main(int argc, char **argv)
+static int run(int argc, char **argv)
 {
-    if (argc==1 || !strcmp(argv[1],"--help") || !strcmp(argv[1],"/?")) {
-        puts("Usage: NFS2VQ.exe D:\\  (or a track folder or one or more QFS files)\n"
-             "Creates or replaces NFS2.VQP in the current folder.");
-        return argc==1 ? 1 : 0;
+    if (argc>1 && (!strcmp(argv[1],"--help") || !strcmp(argv[1],"/?"))) {
+        puts("Usage: NFS2VQ.exe [folder or QFS files]\n"
+             "Without arguments, searches the current folder, then CD drives.\n"
+             "Folders include subfolders. Creates NFS2.VQP in the current folder.");
+        return 0;
     }
     char tmp[MAX_PATH]={0};
     FILE *out=NULL;
     try {
-        Paths files;
-        int i;
-        for (i=1; i<argc; ++i) addInput(files,argv[i]);
+        Search search;
+        Paths &files=search.files;
+        if (argc==1) search.automatic();
+        for (int i=1; i<argc; ++i) {
+            if (directory(argv[i])) {
+                size_t before=files.size();
+                search.folder(argv[i]);
+                if (files.size()==before && argc>2)
+                    throw std::runtime_error("No SE tracks in one of the requested folders");
+            } else {
+                const char *ext=strrchr(argv[i],'.');
+                if (ext && (!_stricmp(ext,".iso") || !_stricmp(ext,".bin") || !_stricmp(ext,".cue")))
+                    throw std::runtime_error("Mount or extract the disc image first, then run NFS2VQ again.");
+                files.push_back(argv[i]);
+            }
+        }
+        if (search.skipped) printf("Could not search %u folders.\n",search.skipped);
+        if (search.software) printf("Skipped %u software tracks in TRACKS\\PC.\n",search.software);
+        if (files.empty())
+            throw std::runtime_error("No SE track archives found (e.g. TR000.QFS).\n"
+                "Insert the Special Edition CD or mount the image, then run again.\n"
+                "You can also drag an extracted game folder onto NFS2VQ.exe.");
+        printf("Found %u archives to check.\n",unsigned(files.size()));
         if (!GetTempFileNameA(".","VQP",0,tmp))
             throw std::runtime_error("Run from a writable folder");
         out=fopen(tmp,"wb");
@@ -243,14 +312,14 @@ int main(int argc, char **argv)
             printf("Reading %s\n",files[j].c_str());
             convert(files[j],out,seen,total);
         }
-        if (!total) throw std::runtime_error("No eligible textures");
+        if (!total) throw std::runtime_error("No eligible opaque SE textures. Check that you have the Special Edition tracks.");
         if (fseek(out,8,SEEK_SET) || fwrite(&total,4,1,out)!=1)
             throw std::runtime_error("Could not write texture count");
         int status=fclose(out);
         out=NULL;
         if (status) throw std::runtime_error("Cannot finish pack");
         install(tmp);
-        printf("Wrote %u textures to NFS2.VQP\n",total);
+        printf("Wrote %u textures to NFS2.VQP\nPlace it beside GLIDE2X.DLL and set UseVQ=1 in NFS2CIF.INI.\n",total);
         return 0;
     } catch (const std::exception &e) {
         if (out) fclose(out);
@@ -258,4 +327,24 @@ int main(int argc, char **argv)
         fprintf(stderr,"NFS2VQ: %s\n",e.what());
         return 1;
     }
+}
+
+int main(int argc, char **argv)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS);
+    // Keep a fresh Explorer console open, without blocking redirected jobs.
+    CONSOLE_SCREEN_BUFFER_INFO screen;
+    STARTUPINFOA startup;
+    GetStartupInfoA(&startup);
+    DWORD mode;
+    bool pause=(!(startup.dwFlags & STARTF_USESHOWWINDOW) || startup.wShowWindow!=SW_HIDE)
+        && GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode)
+        && GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE),&screen)
+        && !screen.dwCursorPosition.X && !screen.dwCursorPosition.Y;
+    int result=run(argc,argv);
+    if (pause) {
+        puts("Press Enter to close.");
+        getchar();
+    }
+    return result;
 }

@@ -39,18 +39,18 @@ UseVQ=0
 
 ## Optional texture compression
 
-Run `NFS2VQ.exe` on Windows 98 or newer. The converter needs
-no Python installation or compiler. Open Command Prompt in the extracted
-release folder and replace `D:` with your game CD drive.
+Copy `NFS2VQ.exe` and `NFS2CIF.INI` beside `GLIDE2X.DLL` and
+double-click `NFS2VQ.exe`. It searches the current folder and its
+subfolders for SE track archives such as `TR000.QFS`. If it finds none,
+it checks CD drives. Mount or extract disc images first.
 
-```bat
-NFS2VQ.exe D:\
-```
+For a game stored elsewhere, drag its folder onto `NFS2VQ.exe` or run
+`NFS2VQ.exe D:\` from the game folder. The converter runs on Windows 98
+or newer and creates or replaces `NFS2.VQP` in the current folder.
+If you converted on another machine, copy that pack beside `GLIDE2X.DLL`.
 
-The converter creates or replaces `NFS2.VQP` in the current folder.
-The CD stays unchanged. Copy the pack and `NFS2CIF.INI` beside
-`GLIDE2X.DLL` on Windows 98. Set `UseVQ=1` under `[Rendering]` and
-restart the game. Set `UseVQ=0` to disable it.
+Set `UseVQ=1` under `[Rendering]` in `NFS2CIF.INI` and restart the game.
+Set `UseVQ=0` to disable compression.
 
 VQ reduces texture memory use on matching opaque track textures. It can
 soften detail and reduce frame rates in 86Box. The game uses the original

@@ -28,6 +28,19 @@ with tempfile.TemporaryDirectory() as folder:
     (tracks / "TR000.QFS").write_bytes(qfs.read_bytes())
     subprocess.run([exe, root], cwd=root, check=True)
     assert dest.read_bytes() == data
+    pc = tracks.parent / "PC"
+    pc.mkdir()
+    (pc / "TR000.QFS").write_bytes(b"software")
+    (root / "TREX.QFS").write_bytes(b"car")
+    tracks.rename(root / "Alternative layout")
+    (root / "Alternative layout/TR000.QFS").rename(root / "Alternative layout/tr020m.qfs")
+    dest.unlink()
+    auto = subprocess.run([exe], cwd=root, capture_output=True, check=True, timeout=10)
+    assert b"tr020m.qfs" in auto.stdout and b"Checking CD" not in auto.stdout
+    assert dest.read_bytes() == data
+    for source, hint in [(pc, b"Special Edition"), (root / "disc.iso", b"Mount or extract")]:
+        result = subprocess.run([exe, source], cwd=root, capture_output=True)
+        assert result.returncode == 1 and hint in result.stderr and dest.read_bytes() == data
     backup = root / "NFS2.BAK"
     assert not backup.exists()
     backup.write_bytes(b"keep")
@@ -38,4 +51,4 @@ with tempfile.TemporaryDirectory() as folder:
         qfs.write_bytes(bad)
         assert subprocess.run([exe, qfs], cwd=root, capture_output=True).returncode == 1
         assert dest.read_bytes() == data and not list(root.glob("*.tmp"))
-print("PASS: CD layout, duplicate maps, pack encoding and invalid archive recovery")
+print("PASS: automatic search, alternate layouts, CD layout, duplicate maps, pack encoding and invalid archive recovery")

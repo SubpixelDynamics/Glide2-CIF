@@ -25,13 +25,13 @@ closer to the 3dfx version.
 UseVQ=0 disables texture compression. VQ reduces texture memory use
 and can slow rendering in 86Box.
 
-To enable VQ, open Command Prompt in the extracted release folder on
-Windows 98 or newer. Run the following command with your game CD drive.
+Copy NFS2VQ.exe into the game folder and double-click it. It searches
+the current folder and subfolders for SE track archives, then checks
+CD drives if none were found. Mount or extract disc images first.
+You can also drag an extracted game folder onto NFS2VQ.exe.
 
-    NFS2VQ.exe D:\
-
-This creates or replaces NFS2.VQP in the current folder. Copy that
-file beside GLIDE2X.DLL on Windows 98 and set UseVQ=1 in NFS2CIF.INI.
+The converter creates or replaces NFS2.VQP in the current folder.
+Keep this file beside GLIDE2X.DLL and set UseVQ=1 in NFS2CIF.INI.
 
 Profile=0 disables frame timing. Set it to 1 to save up to 32,768
 frames when you quit normally. The game folder receives the next
